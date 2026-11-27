@@ -10,10 +10,11 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 ROOT=Path('/opt/picasso-wifi-cn-raw')
 R1=Path('/opt/picasso-wifi-cn/wifi-cn-radio-service.py')
-R1_SHA='17b97ffddd670f52084134a59bf49061a72e627fc05319b68e52be5fabb5b3e7'
+R1_SHA='f9279a1d5dd10315820eaaf7e6d48a3e8af64e7638d43ed50446694877fa0e21'
 
 
 def require(ok,message):
@@ -49,23 +50,61 @@ def fixed_assets():
     return r1,radio,worker,parser,reference,auditor,router
 
 
+def preserve_transition(service,observation):
+    # Keep every validated transition, not just a last-error overwrite. Private
+    # history is created by the original owner; never include credential data.
+    directory=Path(service.record['history'])
+    path=directory/('regulatory-transition-'+str(time.monotonic_ns())+'.json')
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    try:
+        with os.fdopen(fd,'w',closefd=False) as stream:
+            json.dump(observation,stream,indent=2);stream.write('\n');stream.flush();os.fsync(fd)
+    finally:os.close(fd)
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+    service.record['regulatory_snapshot_transition_count']=service.record.get('regulatory_snapshot_transition_count',0)+1
+    service.record['last_regulatory_transition_evidence']=str(path)
+    service.save()
+
+
 def observe_channels(service,reference,auditor,parse_rules,country):
     service.identity();path=Path('/sys/class/net/wlan0/phy80211').resolve();name=path.name;index=int((path/'index').read_text())
     require((path/'name').read_text().strip()==name,'PHY sysfs name changed')
-    legacy=service.text(['iw','phy',name,'info'])
-    require('HT20/HT40' not in legacy and 'VHT Capabilities' not in legacy,'Unaudited wide PHY')
-    before=service.text(['iw','reg','get']);observation={'requested':country,'effective':before,
-        'channel_lines':[line.strip() for line in legacy.splitlines() if ' MHz [' in line],'evidence_version':'raw_nl80211_R2'}
-    service.record['last_regulatory_observation']=observation
-    try:
-        report=json.loads(service.text(['python3','-I',str(ROOT/'wifi-nl80211-channels.py'),'--read-only','--phy-index',str(index)],timeout=10))
-        observation['raw']=report
-        after=service.text(['iw','reg','get']);require(after==before,'Regulatory state changed during raw dump')
-        require(path==Path('/sys/class/net/wlan0/phy80211').resolve() and int((path/'index').read_text())==index,'PHY changed during raw dump')
-        service.identity()
-        return auditor.audit(reference,after,report,index,name,legacy,parse_rules,expected_country=country)
-    except (ValueError,RuntimeError):
-        service.record['regulatory_failure_observed']=observation;service.save();raise
+    deadline=time.monotonic()+3
+    def read(args):
+        remaining=deadline-time.monotonic();require(remaining>0,'Regulatory snapshot3s deadline')
+        return service.text(args,timeout=min(remaining,3))
+    for attempt in range(2):
+        observation={'requested':country,'evidence_version':'raw_nl80211_R3','attempt':attempt+1}
+        service.record['last_regulatory_observation']=observation
+        try:
+            legacy=read(['iw','phy',name,'info'])
+            require('HT20/HT40' not in legacy and 'VHT Capabilities' not in legacy,'Unaudited wide PHY')
+            before=read(['iw','reg','get']);observation.update(effective=before,
+                channel_lines=[line.strip() for line in legacy.splitlines() if ' MHz [' in line])
+            report=json.loads(read(['python3','-I',str(ROOT/'wifi-nl80211-channels.py'),'--read-only','--phy-index',str(index)]))
+            observation['raw']=report
+            after=read(['iw','reg','get']);observation['effective_after']=after
+            require(path==Path('/sys/class/net/wlan0/phy80211').resolve() and int((path/'index').read_text())==index
+                and (path/'name').read_text().strip()==name,'PHY changed during raw dump')
+            service.identity()
+            # Never retry a real limit/identity/inventory/provenance violation.
+            # The first raw dump and BOTH domain endpoints must independently
+            # pass the unchanged strict auditor before a read-only refresh.
+            auditor.audit(reference,before,report,index,name,legacy,parse_rules,expected_country=country)
+            result=auditor.audit(reference,after,report,index,name,legacy,parse_rules,expected_country=country)
+            if after==before:
+                service.record['regulatory_snapshot_attempts']=attempt+1
+                return {**result,'consistent_snapshot_attempts':attempt+1}
+            observation['strict_raw_and_both_domains_validated']=True
+            preserve_transition(service,observation)
+            require(attempt==0,'Regulatory state changed during raw dump twice; no stable evidence')
+            # This is not a radio restart or acceptance of a mixed snapshot.
+            # A second FULL dump must have identical before/after domain text.
+            service.pause(.1)
+        except (ValueError,RuntimeError,TimeoutError):
+            service.record['regulatory_failure_observed']=observation;service.save();raise
 
 
 def service_type(r1,radio,worker,parser,reference,auditor,router=None):

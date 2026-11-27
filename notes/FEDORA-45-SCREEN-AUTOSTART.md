@@ -6,6 +6,8 @@
 > 后续 / Follow-up：本页的 510 项测试及旧 `.ko` 缺失错误保留为当时事实；后续已按原 pin 取回该普通文件，并完成独立 7.3.1 PON 适配和未加载的旁路存放，最新主机测试无错误，未新增 PON 采样或重启。见 [PON-AUDIT-7.3.1.md](PON-AUDIT-7.3.1.md)。
 > This page's 510-test missing-legacy-`.ko` error remains historical fact. A later stage recovered that ordinary file against its original pin and prepared/staged a separate unloaded 7.3.1 PON port. The latest host suite has no errors, without new PON sampling or reboot; see the linked note.
 
+> 后续 / Follow-up：同一启动稍后发生 WLAN 监管快照保护停机，随后按新授权部署控制器持久修复和新原生证明；新 helper 退出租约失败仍保留。见 [WLAN SSH 持久修复](WLAN-SSH-PERSISTENT-REPAIR.md)。本页启动验收是历史快照，不是实时联网保证。 / WLAN later safety-stopped on a regulatory-snapshot change in the same boot. A new grant installed persistent controller repairs and fresh native proof; a fresh helper-exit lease failure is retained. See [persistent WLAN SSH repair](WLAN-SSH-PERSISTENT-REPAIR.md). Boot acceptance below remains a historical snapshot, not live connectivity assurance.
+
 ## 中文
 
 ### 新授权与实际原因

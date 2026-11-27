@@ -15,7 +15,7 @@ import sys
 
 ROOT=Path('/opt/picasso-wifi-cn')
 RADIO=Path('/opt/picasso-wifi-radio/wifi-radio-service.py')
-RADIO_SHA='aede9b494e98fc562cffbf0c3941cd385112d8c543ab1ab6247f8a00ebd03424'
+RADIO_SHA='fa09d80f84c5e8d4724335397171f3fc73703112be046c144b1feda222f4f138'
 
 
 def require(ok,message):

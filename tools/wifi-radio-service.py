@@ -6,12 +6,14 @@ backend, exact PID lease and independent emergency cleanup. UP != Internet.
 """
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import signal
 import sys
+import time
 
 SOURCE=Path('/opt/picasso-wifi/wifi-auto-service.py')
 SOURCE_SHA='2a4bde6e352dfe9772e5ee718a668432bbeb440ca643038793df6b44236232cc'
@@ -47,6 +49,24 @@ def load_base():
 
 def service_type(base):
     class RadioService(base.Service):
+        def gateway_keepalive(self):
+            # The persistent radio path previously omitted Service.monitor's
+            # keepalive. Send real bounded traffic, never forge link health or
+            # turn off AP/beacon/key/regulatory checks. DHCP may be transient.
+            now=time.monotonic()
+            if now-getattr(self,'last_keepalive',float('-inf'))<5:return
+            self.last_keepalive=now
+            gateway=self.text(['nmcli','-g','IP4.GATEWAY','device','show','wlan0']).strip()
+            if not gateway:
+                self.record['gateway_keepalive_status']='waiting_for_IPv4_gateway'
+                return
+            ipaddress.IPv4Address(gateway)
+            routes=json.loads(self.text(['ip','-j','-4','route','get',gateway]))
+            require(len(routes)==1 and routes[0].get('dev')=='wlan0','Gateway keepalive route is not WLAN')
+            code,_=self.run(['ping','-n','-I','wlan0','-c','1','-W','1',gateway],timeout=3,check=False)
+            self.record.update(gateway_keepalive_interval_seconds=5,gateway_keepalive_returncode=code,
+                gateway_keepalive_status='reply' if code==0 else 'no_reply_not_connectivity_proof')
+
         def radio_monitor(self):
             self.identity()
             for cpu in ('6','7'):
@@ -69,6 +89,7 @@ def service_type(base):
             authorized=bool(re.search(r'authorized:\s+yes\b',station))
             if metadata['ssid'] and authorized:
                 require('width: 20 MHz' in self.text(['iw','dev','wlan0','info']),'Authorized link width changed')
+                self.gateway_keepalive()
             self.record.update(status='radio_up_idle' if metadata['ssid'] is None else 'radio_up_association_observed_not_internet_validated',
                 administrative_up=state['administrative_up'],operstate=state['operstate'],carrier_flag=state['carrier_flag'],
                 association_observed_ssid=metadata['ssid'],association_authorized_observed=bool(metadata['ssid'] and authorized),

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Independent PID1-owned check; never force unload a live/hung collector group.
+[Unit]
+Description=Independent owned PM7250B diagnostic cleanup check
+ConditionPathExists=/opt/picasso-pm7250b-readtrial/permit.json
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I /opt/picasso-pm7250b-readtrial/collect-pm7250b-readtrial.py --watchdog-cleanup
+TimeoutStartSec=8s
+KillMode=control-group
+Restart=no
+UMask=0077
+CPUAffinity=0 1 2 3
+TasksMax=8
+LimitCORE=0
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX

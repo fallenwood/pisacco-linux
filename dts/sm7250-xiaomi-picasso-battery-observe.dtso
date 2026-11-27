@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OFFLINE experimental overlay, not default boot integration or permission.
+ * Default: both new nodes disabled. No ADC, PON, RTC, GPIO, Type-C, IRQ,
+ * regulator or charger-control children. Existing tree must be verified intact.
+ */
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/soc@0/spmi@c440000";
+		__overlay__ {
+			#address-cells = <2>;
+			#size-cells = <0>;
+			pmic@2 {
+				compatible = "qcom,pm7250b", "qcom,spmi-pmic";
+				reg = <2 0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				status = "disabled";
+
+				observer@4800 {
+					compatible = "xiaomi,picasso-pm7250b-observe";
+					reg = <0x4800>;
+					xiaomi,diagnostic-read-only;
+					status = "disabled";
+				};
+			};
+		};
+	};
+};

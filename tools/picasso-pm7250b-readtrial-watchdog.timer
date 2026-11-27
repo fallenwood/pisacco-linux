@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Armed only by an explicitly consumed collector attempt. Never enabled at boot.
+[Unit]
+Description=Bounded independent PM7250B diagnostic cleanup timer
+
+[Timer]
+OnActiveSec=30s
+AccuracySec=100ms
+Unit=picasso-pm7250b-readtrial-watchdog.service

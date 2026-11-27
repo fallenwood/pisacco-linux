@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path('/opt/picasso-wifi-autoconnect-cn')
 SOURCE = Path('/opt/picasso-wifi-cn-raw/wifi-cn-raw-radio-service.py')
-SOURCE_SHA = '556bc15d7ef4cc7e8ba6e85d71b865247b3ab30a2bb65d5469ee05e5e8d33459'
+SOURCE_SHA = '3acf9ff50bffe053acd6dfde0be32a3f8cbfe82edf23caa39f84e7bd86bbd6d0'
 
 
 def require(ok, message):

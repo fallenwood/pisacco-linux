@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Manual one-shot only; no [Install] and no restart/load/read retry.
+[Unit]
+Description=Authorized one-shot PM7250B read-only diagnostic trial
+Requires=picasso-thermal-policy.service
+After=picasso-thermal-policy.service
+ConditionPathExists=/opt/picasso-pm7250b-readtrial/permit.json
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I /opt/picasso-pm7250b-readtrial/collect-pm7250b-readtrial.py --sample-once
+ExecStopPost=/usr/bin/python3 -I /opt/picasso-pm7250b-readtrial/collect-pm7250b-readtrial.py --cleanup-owned
+TimeoutStartSec=20s
+TimeoutStopSec=8s
+KillMode=control-group
+Restart=no
+UMask=0077
+CPUAffinity=0 1 2 3
+TasksMax=16
+LimitCORE=0
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX

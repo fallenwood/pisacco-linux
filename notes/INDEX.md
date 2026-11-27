@@ -65,6 +65,31 @@ USB SSH、40°C 提前降温、93 个资产 pin 和普通工作/checkpoint 检�
 之后另获单次只读许可，以带温度/PID租约/PID1时限和独立清理的采集器完成同一启动上的
 一次原生捕获并卸载，保留并消耗 marker。原服务与资产不变，没有新重启或电源写入；
 原因位不等于根因。见 [7.3.1 PON 单次采样](PON-READ-7.3.1.md)。
+随后 WLAN 监管快照变化触发保护停机，用户要求持久修复：保留失败并验证关闭状态，
+部署完整严格审计后的有界稳定读取及持久路径 keepalive，新45秒证明与双栈 WLAN SSH/HTTPS
+通过；新 helper 退出租约失败仍保留。持续与重关联验证及根因边界见
+[WLAN SSH 持久修复](WLAN-SSH-PERSISTENT-REPAIR.md)，不把持久安装等同永久根治或新重启验收。
+2026-11-07 电池需求完成独立电池展示/75%后端策略与只读工具的离线开发，
+不是QG/SMB5移植；手机仍无provider，实际上限未生效。保留构建失败和未知数据，
+硬件缺口、验证与后续范围见[电池状态与75%上限](BATTERY-75.md)。
+同日继续增加默认拒读的PM7250B QG/SMB5诊断模块和实际C采集核心测试；不提供SOC、
+不把recharge阈值当75%上限，无安装/PMIC访问。见[QG/SMB5只读观察](BATTERY-QG-SMB5.md)。
+随后离线准备两份仅新增PM7250B父/观察子节点的DTB，所有旧节点/属性/顺序/header/reservations保留；
+尚无FDT runtime重绑定或boot/采样许可。见[未部署DTB候选](BATTERY-OBSERVER-DTB.md)。
+随后用户明确批准有界只读boot trial；原生前检通过，临时boot/collector及离线screen-only runtime准备完成，
+手机未停RF/屏幕或重启/采样，等待现场Fastboot协调。见[只读试验准备](BATTERY-READTRIAL.md)。
+现场准备确认后，新前检及完整boot只读核验通过；RF/screen正常停止、独立闭合验证，8个普通文件暂存验证。
+保留timer MainPID验证失败及RMTFS退出租约错误，无boot/permit/PMIC采样。见[暂存等待现场引导](BATTERY-READTRIAL-STAGED.md)。
+再后一次干净reboot返回原FDT Fedora，未进Fastboot；原runtime/screen/WLAN与strict双栈WLAN SSH/TLS已恢复验证。
+该reboot许可消耗，无候选PMICboot/permit/采样；另boot尝试须新许可。见[普通重启与恢复](BATTERY-READTRIAL-RETURN.md)。
+用户再授权一次干净shutdown，但新前检前手机已Fastboot；仅唯一设备身份只读核验，无本轮normal cleanup/shutdown/候选boot。
+NV闭合/实际shutdown未知，暂停待现场澄清。见[Fastboot安全暂停](BATTERY-READTRIAL-FASTBOOT-HOLD.md)。
+用户确认Linux运行时按键后，单次安全Fastboot reboot返回原Fedora/screen；旧dirty保留，1个普通work不符last closed，
+WLAN failed/PID0/nv_armed=false正确拒绝，CPU40/110完整，等新普通文件恢复许可；无PMICboot/采样。
+见[已知引导恢复与NV阻断](BATTERY-READTRIAL-UNCLEAN-RETURN.md)。
+再获新普通文件恢复许可后，保存旧字节/记录、只从核验的已有普通backup恢复3work，独立闭合验收后一次原WLAN启动；
+原screen PID/93资产/40-110及65°C保护保留，strict双栈WLAN SSH/TLS通过，无新boot/PMIC采样；未自动关机继续试验。
+见[普通NV副本恢复](BATTERY-READTRIAL-NV-RECOVERY.md)。
 
 English: This directory holds implementation, build, installation, configuration,
 diagnosis and validation details. Each note provides Chinese and English while
@@ -157,6 +182,41 @@ same boot, using thermal/PID-lease/PID1 deadlines and independent cleanup. Marke
 are retained and consumed. Existing owners/assets remain unchanged, without a new
 reboot or power write; reason bits are not causality. See
 [7.3.1 one-shot PON capture](PON-READ-7.3.1.md).
+A later regulatory-snapshot change safely shut down WLAN. The user requested a
+persistent fix: retain the failure, verify closed state, deploy bounded consistent
+reads after complete strict audit and restore persistent-loop keepalive. Fresh45s
+proof and dual-stack WLAN SSH/HTTPS passed; a fresh helper-exit lease failure stays
+preserved. See [persistent WLAN SSH repair](WLAN-SSH-PERSISTENT-REPAIR.md) for
+sustained/reassociation validation and causality limits, not permanent-root-cause
+or new-reboot acceptance.
+The2026-11-07 battery request produced an offline battery facade/75%backend policy
+and read-only tool, not a QG/SMB5 port. Native providers remain absent and the cap
+is not active. Preserve build failures/unknown telemetry; see
+[battery status and75% limit](BATTERY-75.md) for hardware gaps, validation and scope.
+A same-day continuation adds default-deniedPM7250B QG/SMB5 diagnostics and actualC
+capture-core tests. NoSOC, no recharge-as75%ceiling, no installation/PMIC access.
+See [read-onlyQG/SMB5 observation](BATTERY-QG-SMB5.md).
+Next, prepare two offlineDTBs adding only thePM7250B parent/observer child; preserve
+all old nodes/properties/order/header/reservations. NoFDT runtime rebind or boot/sampling permission.
+See [undeployedDTB candidates](BATTERY-OBSERVER-DTB.md).
+A later explicit boundedread-only boot-trial approval led to passingnativepreflight,
+temporaryboot/collector and offlinescreen-only runtime preparation. NoRF/screen stop,
+reboot or sampling; pendingphysicalFastboot coordination. See [trial preparation](BATTERY-READTRIAL.md).
+Afteroperator-readiness confirmation,freshpreflight/fullbootreadonlychecks passed;RF/screen stopped
+and independentlyclosed,8ordinaryfiles staged/verified. Retain timerMainPID/RMTFS exit-lease
+failures,no boot/permit/PMICcapture. See [staged physical-boot wait](BATTERY-READTRIAL-STAGED.md).
+Subsequentlyonecleanreboot returnedordinaryFedora/originalFDT,notFastboot;originalruntime/screen/WLAN
+andstrictdual-stackWLAN SSH/TLS restored/verified.Rebootgrantconsumed,no candidatePMICboot/permit/capture;
+anotherbootneedsfreshpermission.See [normal reboot and return](BATTERY-READTRIAL-RETURN.md).
+Userthenauthorizedoneclean shutdown,butphonealreadyFastboot beforefreshpreflight.Onlyuniqueidentity
+readonlychecks,no this-phase normalcleanup/shutdown/candidateboot.NVclosure/actualshutdown unknown;
+holdforoperatorclarification.See [Fastboot safety hold](BATTERY-READTRIAL-FASTBOOT-HOLD.md).
+OperatorconfirmedkeyswhileLinuxlive;onesafeFastbootrebootreturnedoriginalFedora/screen.Staledirtyretained,
+oneordinaryworkdiffersfromlastclosed,WLANfailed/PID0/nv_armed=falsecorrectlyrefuses,CPU40/110intact;
+pendingnewordinary-file recoverypermission,noPMICboot/capture.See [known-boot return/NV hold](BATTERY-READTRIAL-UNCLEAN-RETURN.md).
+Freshordinary-file recoverypermission thenauthorizedpreservingoldbytes/records,restoring3workonlyfromverifiedexistingordinarybackups,
+independentclosure/oneoriginalWLANstart.OriginalscreenPID/93assets/40-110/65°Cguardsretained,strictdual-stackWLAN SSH/TLSpass;
+no newboot/PMICcapture/automaticshutdowntrialcontinuation.See [ordinaryNV recovery](BATTERY-READTRIAL-NV-RECOVERY.md).
 
 中文：除 Markdown 链接外，代码、命令与 `out/` 证据路径均相对于仓库根目录。
 `out/`、`downloads/` 和 `src/` 是被忽略的本地产物，不保证存在于新克隆中。
@@ -246,6 +306,16 @@ checking.
 
 ## 电源 / Power
 
+- [BATTERY-75.md](BATTERY-75.md)：电池展示/75%自主后端策略的离线实现、只读工具与QG/SMB5硬件缺口；手机未生效 / Offline battery facade/75%autonomous-backend policy,read-only tool and QG/SMB5 gaps; not active on the phone.
+- [BATTERY-QG-SMB5.md](BATTERY-QG-SMB5.md)：默认拒读的PM7250B诊断路径、实际C核心测试、recharge与上限的区别；无SOC/控制 / Default-deniedPM7250B diagnostic path,actualC-core tests,recharge-versus-ceiling distinction; noSOC/control.
+- [BATTERY-OBSERVER-DTB.md](BATTERY-OBSERVER-DTB.md)：离线两节点DTB候选、旧树严格保留、PMIC身份读取与新FDT权限缺口 / Offline two-nodeDTB candidates,exact old-tree preservation,PMIC identity reads and newFDT authorization gaps.
+- [BATTERY-READTRIAL.md](BATTERY-READTRIAL.md)：新授权只读前检、逐字节复现的临时镜像、有owner的PID1 collector准备；等现场协调，未boot/采样 / Newly authorized preflight,byte-reproduced temporaryimage,ownedPID1 collector preparation; pendingoperator coordination,no boot/sampling.
+- [BATTERY-READTRIAL-STAGED.md](BATTERY-READTRIAL-STAGED.md)：安全闭合RF/屏幕、临时8文件、验证错误/退出失败保留、等干净现场引导快照 / ClosedRF/screen,8temporaryfiles,preservedvalidator/exit failures,datedpendingcleanboot snapshot.
+- [BATTERY-READTRIAL-RETURN.md](BATTERY-READTRIAL-RETURN.md)：一次普通重启未入Fastboot，原屏幕/WLAN恢复验收，重启许可消耗/无PMIC采样 / Oneordinaryreboot missedFastboot,originalscreen/WLAN restored/verified,rebootgrantconsumed/noPMICcapture.
+- [BATTERY-READTRIAL-FASTBOOT-HOLD.md](BATTERY-READTRIAL-FASTBOOT-HOLD.md)：额外shutdown未执行前已Fastboot，新NV闭合前提未知，暂停 / AlreadyFastboot beforeadditionalshutdown,no freshNVclosure prerequisites,safetyhold.
+- [BATTERY-READTRIAL-UNCLEAN-RETURN.md](BATTERY-READTRIAL-UNCLEAN-RETURN.md)：live按键后原Fedora/屏幕恢复、stale dirty/1个work不符、WLAN阻断、等普通文件恢复许可快照 / OriginalFedora/screen returnedafterlivekeys,staledirty/oneworkmismatch,WLANblocked,datedpendingordinary-file recoverypermission.
+- [BATTERY-READTRIAL-NV-RECOVERY.md](BATTERY-READTRIAL-NV-RECOVERY.md)：新许可普通副本备份恢复、旧dirty归档、独立闭合与一次原WLAN启动验收；无PMICboot/采样 / Newlyauthorizedordinarybackuprestore,olddirtyarchived,independentclosure/oneoriginalWLANstartvalidated,noPMICboot/capture.
+
 | 笔记 / Note | 内容 / Contents |
 | --- | --- |
 | [POWER-KEY.md](POWER-KEY.md) | 电源键输入与受限长按设计 / Power-key input and bounded hold design |
@@ -288,4 +358,5 @@ checking.
 | [WIFI-5GHZ-DISCONNECT.md](WIFI-5GHZ-DISCONNECT.md) | 5 GHz AP 断开、同 SSID 重连 US/CN 冲突与保护停机；首次掉线根因未证实 / 5 GHz AP disconnect, same-SSID reconnect US/CN conflict and safety shutdown; first-loss root cause unproven |
 | [WIFI-ROUTER-COUNTRY.md](WIFI-ROUTER-COUNTRY.md) | 审阅 US 策略已部署但未验收、三次安全失败、频段国家码冲突与暂缓配置 / Reviewed US policy deployed but unaccepted, three safely cleaned failures, conflicting band countries and deferred router configuration |
 | [WIFI-FIXED-CN.md](WIFI-FIXED-CN.md) | 固定 CN 双频策略、新证明、2.4 GHz 持续/同 SSID 重关联及双栈验收；5 GHz 仍超时 / Fixed CN on both bands, new proof, continuous/same-SSID 2.4 GHz and dual-stack acceptance; 5 GHz still times out |
+| [WLAN-SSH-PERSISTENT-REPAIR.md](WLAN-SSH-PERSISTENT-REPAIR.md) | 监管快照保护停机、严格有界稳定读取与持久路径 keepalive、新证明/SSH及验证边界；保留 helper 失败 / Regulatory-snapshot safety stop, strictly bounded consistent reads and persistent-loop keepalive, fresh proof/SSH and validation limits; helper failure retained |
 | [WIFI-IPV6.md](WIFI-IPV6.md) | 隔离双栈配置、新原生证明、公网 IPv6/IPv4 与入站限制验收；未复验冷启动 / Isolated dual-stack profiles, fresh native proof, public IPv6/IPv4 and retained inbound-policy acceptance; cold start not revalidated |
