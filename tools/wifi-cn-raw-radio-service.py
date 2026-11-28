@@ -14,7 +14,7 @@ import time
 
 ROOT=Path('/opt/picasso-wifi-cn-raw')
 R1=Path('/opt/picasso-wifi-cn/wifi-cn-radio-service.py')
-R1_SHA='435497f41b8e6c8b7d032c88614bd3b31f7780d6b6df7f7c223836572400ed69'
+R1_SHA='ebf37e0fa43b18cda3fd8ef51906f9bfd745f71a3044080d41d92d86b5571845'
 
 
 def require(ok,message):

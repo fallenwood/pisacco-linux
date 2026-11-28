@@ -184,7 +184,7 @@ def main():
 
     helpers = ('rmtfs-supervised.py', 'wifi-fallback-policy.py', 'fdt.py',
                'audit-wifi-regulatory.py', 'wifi-auth-evidence.py', 'wifi-bss.py',
-               'provision-wlan-mac.py')
+               'provision-wlan-mac.py', 'wifi-nv-reboot.py')
     for name in helpers + ('wifi-service.py', 'wifi-auto-service.py'):
         script(name, 'picasso-wifi')
     for name in ('rmtfs-supervised.service.in', 'tftp-supervised.service.in'):
@@ -245,7 +245,8 @@ def main():
         else:
             shared[str(changed)] = sha256
     for path in (cfg['observer_module'], cfg['snoc_module'],
-                 str(prefix / 'picasso-wifi/wifi-auto-service.py')):
+                 str(prefix / 'picasso-wifi/wifi-auto-service.py'),
+                 str(prefix / 'picasso-wifi/wifi-nv-reboot.py')):
         assets[path] = digest(tree / path.lstrip('/'))
     cfg['file_sha256'] = {**shared, **assets}
     write_json(prefix / 'picasso-wifi/config-auto.json', cfg)

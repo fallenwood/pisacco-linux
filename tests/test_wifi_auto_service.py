@@ -136,6 +136,29 @@ class WifiAutoTests(unittest.TestCase):
     for key,bad in (('unit_result','watchdog'),('cleanup_status','cleanup_requires_attention'),('service_sha256','0'*64)):
      p.write_text(json.dumps({**good,key:bad}))
      with self.assertRaises(RuntimeError):A.probation_gate({'probation_seconds':0})
+ def test_reboot_rollback_requires_new_exact_native_proof(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);cfg=root/'config-auto.json';module=root/'core.ko'
+   cfg.write_text('private synthetic config');module.write_bytes(b'synthetic module')
+   p=root/'auto-enable-consent-20261029.json';p.touch(mode=0o400)
+   proof={'user_request':'启用wifi自动连接','unit_result':'success','native_status':'passed_bounded_probation',
+          'cleanup_status':'safe_cleanup_complete','probation_seconds':45,'service_sha256':A.digest(A.__file__),
+          'direct_module_sha256':A.digest(module),'direct_config_sha256':A.digest(cfg)}
+   conf={'probation_seconds':0,'observer_module':str(module),'direct_bssid':'02:00:00:00:00:01',
+         'nv_reboot_rollback':True}
+   for extra,accepted in (({},False),({'nv_reboot_rollback':1},False),({'nv_reboot_rollback':True},True)):
+    with self.subTest(extra=extra), patch.object(A,'STATE',root), patch.object(A,'CONFIG',cfg):
+     p.chmod(0o600);p.write_text(json.dumps({**proof,**extra}));p.chmod(0o400)
+     with patch.object(Path,'lstat',return_value=SimpleNamespace(st_mode=stat.S_IFREG|0o400,st_uid=0,st_nlink=1)):
+      if accepted:A.probation_gate(conf)
+      else:
+       with self.assertRaisesRegex(RuntimeError,'did not authorize'):A.probation_gate(conf)
+ def test_reboot_rollback_is_not_enabled_on_non_direct_wlan(self):
+  o=A.Service.__new__(A.Service)
+  for value,direct in ((True,False),(1,True),('yes',True)):
+   o.cfg={'nv_reboot_rollback':value}
+   with self.assertRaisesRegex(RuntimeError,'requires opt-in direct WLAN'):
+    o.prepare_nv(direct)
  def test_nonroot_cannot_forge_acceptance(self):
   with patch.object(Path,'lstat',return_value=SimpleNamespace(st_mode=stat.S_IFREG|0o400,st_uid=1000,st_nlink=1)):
    with self.assertRaises(RuntimeError):A.probation_gate({'probation_seconds':0})

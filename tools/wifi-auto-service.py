@@ -23,6 +23,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -55,18 +56,16 @@ def load(name):
 
 
 def atomic(path,value):
-    path=Path(path);temp=path.with_name(path.name+'.new')
-    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    path=Path(path)
+    fd,name=tempfile.mkstemp(prefix='.'+path.name+'-',dir=path.parent);temp=Path(name)
     try:
-        data=(json.dumps(value,indent=2)+'\n').encode();view=memoryview(data)
-        while view:
-            n=os.write(fd,view);require(n>0,'Short state write');view=view[n:]
-        os.fsync(fd)
-    finally:os.close(fd)
-    os.replace(temp,path)
-    fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
+        with os.fdopen(fd,'wb') as out:
+            out.write((json.dumps(value,indent=2)+'\n').encode());out.flush();os.fsync(out.fileno())
+        os.replace(temp,path)
+        fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    finally:temp.unlink(missing_ok=True)
 
 
 def temperatures():
@@ -133,6 +132,9 @@ def probation_gate(cfg):
         require(proof.get('direct_module_sha256')==digest(cfg['observer_module'])
                 and proof.get('direct_config_sha256')==digest(CONFIG),
                 'Direct WLAN probation did not cover this module and profile configuration')
+        if cfg.get('nv_reboot_rollback') is True:
+            require(proof.get('nv_reboot_rollback') is True,
+                    'Native probation did not authorize sealed NV boot rollback')
 
 
 def direct_core_options(cfg):
@@ -237,13 +239,17 @@ def cleanup():
     except Exception as exc:safe=False;out['cpu_error']=type(exc).__name__
     if r.get('nv_armed') and safe and children_stopped and not crashed and not r.get('unsafe_nv_stop') and out['wlan_absent']:
         try:
-            hashes=work_hashes();atomic(STATE/'work-checkpoint.json',hashes)
-            dirty=STATE/'dirty.json'
-            if dirty.exists():
-                require(json.loads(dirty.read_text())['session']==r['session'],'Dirty marker belongs to another run');dirty.unlink()
+            hashes=work_hashes();dirty=STATE/'dirty.json';checkpoint=STATE/'work-checkpoint.json'
+            if os.path.lexists(dirty):
+                owner=json.loads(dirty.read_text())
+                require(owner['session']==r['session'] and owner['boot_id']==r['boot_id'],
+                        'Dirty marker belongs to another run')
+                atomic(checkpoint,hashes);dirty.unlink()
                 fd=os.open(STATE,os.O_RDONLY|os.O_DIRECTORY)
                 try:os.fsync(fd)
                 finally:os.close(fd)
+            else:
+                require(json.loads(checkpoint.read_text())==hashes,'Missing owner for changed private work')
             out['private_copy_checkpoint_committed']=True
         except Exception as exc:safe=False;out['checkpoint_error']=type(exc).__name__
     elif r.get('nv_armed'):safe=False;out['checkpoint_not_committed_unclean_stop']=True
@@ -320,6 +326,38 @@ class Service:
         data=self.text(['iw','phy',phy,'info']);require('HT20/HT40' not in data and 'VHT Capabilities' not in data,'Unaudited wide PHY')
         return self.reg.audit(self.cfg['sg_reference'],self.text(['iw','reg','get']),data)
 
+    def prepare_nv(self, direct):
+        enabled=self.cfg.get('nv_reboot_rollback',False)
+        require(type(enabled) is bool and (not enabled or direct),
+                'Sealed NV boot rollback requires opt-in direct WLAN')
+        if not enabled:
+            require(not os.path.lexists(STATE/'dirty.json'),'Unclean NV lifecycle; operator review required')
+            require(work_hashes()==json.loads((STATE/'work-checkpoint.json').read_text()),'Private work checkpoint changed')
+            return
+        helper=OPT/'wifi-nv-reboot.py'
+        require(self.cfg['file_sha256'].get(str(helper))==digest(helper),'Sealed NV helper not pinned')
+        # Never change interrupted work with hardware or another owner present.
+        def closed():
+            require(not self.text(['iw','dev']).strip() and not Path('/sys/module/ath10k_snoc').exists()
+                    and all(p.read_text().strip()=='offline' for p in Path('/sys/class/remoteproc').glob('*/state')),
+                    'Radio/DSP not closed for ordinary NV checkpoint')
+            ids={(s.st_dev,s.st_ino) for n in ('modem_fs1','modem_fs2','modem_fsg') for s in [(WORK/n).lstat()]}
+            for fd in Path('/proc').glob('[0-9]*/fd/*'):
+                try: target=os.readlink(fd);s=fd.stat()
+                except FileNotFoundError:continue
+                require((s.st_dev,s.st_ino) not in ids and not target.startswith((str(WORK)+'/', '/dev/qcom_rmtfs','/dev/rmtfs')),
+                        'Ordinary NV/RMTFS descriptor still owned')
+        def progress():
+            self.tick()
+            limit=40000 if os.path.lexists(STATE/'dirty.json') else STARTUP_LIMIT_MC
+            require(below_temperature_limit(temperatures(),limit),'Ordinary NV preflight temperature limit')
+        manager=load('wifi-nv-reboot').Checkpoint(STATE,WORK,progress,closed)
+        self.nv_lock=manager.lock()  # Keep the OS lock until this worker process exits.
+        hashes,rolled_back=manager.prepare(self.record['boot_id'])
+        self.sealed_nv_checkpoint=hashes
+        self.record['nv_previous_boot_rollback']=rolled_back
+        self.save()
+
     def startup(self):
         require(os.geteuid()==0 and os.uname().release=='6.18.58-picasso-lts-wifi2','Wrong native kernel')
         require(Path('/proc/1/exe').resolve()==Path('/usr/lib/systemd/systemd'),'Not native systemd')
@@ -328,8 +366,8 @@ class Service:
         require(hashlib.sha256(gzip.decompress(Path('/proc/config.gz').read_bytes())).hexdigest()==self.cfg['config_sha256'],'Kernel config changed')
         fdt=Path('/sys/firmware/fdt').read_bytes();approved_fdt(self.cfg['fdt_sha256'],hashlib.sha256(fdt).hexdigest())
         probation_gate(self.cfg)
-        require(not (STATE/'dirty.json').exists(),'Unclean NV lifecycle; operator review required')
-        require(work_hashes()==json.loads((STATE/'work-checkpoint.json').read_text()),'Private work checkpoint changed')
+        if self.cfg.get('nv_reboot_rollback',False) is False:
+            self.prepare_nv(False)
         require(not self.text(['iw','dev']).strip(),'Existing WLAN refused')
         require(not list(Path('/sys/class/remoteproc').glob('*')) or all(p.read_text().strip()=='offline' for p in Path('/sys/class/remoteproc').glob('*/state')),'Active DSP refused')
         for name in NAMES:
@@ -350,6 +388,8 @@ class Service:
             values=self.text(['nmcli','-g',fields,'connection','show',profile]).splitlines()
             require(values==[NAMES[0],'a','149','yes','sae','3','no'],
                     'Direct WLAN requires fixed channel-149, SAE, required PMF and manual activation')
+        if self.cfg.get('nv_reboot_rollback',False) is not False:
+            self.prepare_nv(bool(direct_options))
         module=load('provision-wlan-mac');rec=json.loads(self.rules.private_file('/var/lib/picasso-wifi-nv/dms-wlan-mac-query-20261027.json').read_text())
         self.mac=module.address_from_record(rec,self.cfg['factory_mac_sha256']).hex(':')
         self.health_thread=threading.Thread(target=self.guard,daemon=True);self.health_thread.start()
@@ -425,12 +465,19 @@ class Service:
         for name,body in ((rf,template),(tf,(OPT/'tftp-supervised.service.in').read_text())):
             p=Path('/run/systemd/system')/name
             with p.open('x') as out:out.write(body)
+        owner={'session':self.record['session'],'boot_id':self.record['boot_id']}
+        if self.cfg.get('nv_reboot_rollback') is True:
+            owner['sealed_checkpoint']=self.sealed_nv_checkpoint
+            require(not os.path.lexists(STATE/'dirty.json') and work_hashes()==self.sealed_nv_checkpoint,
+                    'Sealed ordinary work changed before RMTFS arm')
+            atomic(STATE/'dirty.json',owner);self.record['nv_armed']=True;self.save()
         self.text(['systemctl','daemon-reload']);self.text(['systemctl','start',tf,rf])
         for _ in range(30):
             if 'supervised_private_fd_proxy_ready' in self.text(['journalctl','-b','-u',rf,'-n','10','--no-pager','-o','cat']):break
             self.pause(0.1)
         else:raise RuntimeError('Supervised proxy did not become ready')
-        atomic(STATE/'dirty.json',{'session':self.record['session'],'boot_id':self.record['boot_id']});self.record['nv_armed']=True;self.save()
+        if self.cfg.get('nv_reboot_rollback') is not True:
+            atomic(STATE/'dirty.json',owner);self.record['nv_armed']=True;self.save()
         (self.proc/'state').write_text('start');require((self.proc/'state').read_text().strip()=='running','DSP failed to start');self.live=True
         endpoints=[]
         for _ in range(20):

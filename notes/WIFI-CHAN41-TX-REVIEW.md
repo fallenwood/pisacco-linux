@@ -93,6 +93,16 @@ WCN3990/WMI 路径存在一个值得观察的行为差异：
 
 正式服务以 WPA3-SAE、PMF required 在 5745 MHz 连接；唯一一次严格主机密钥校验 LAN SSH 到 `${PHONE_LAN_IP}` 返回 0（0.552 秒）。后续只读核验时服务仍在线，93 个 pin 匹配，USB SSH 可用。服务已启用开机启动，未进行重启验收；连接丢失会关闭 WLAN，不自动重连或 fallback。没有改变监管、射频功率、NV 或防火墙策略。根目录相对路径 `out/wpa3-5g-live/direct-persistent-start-output.log` 和 `out/wpa3-5g-live/direct-persistent-single-lan-check.json` 保存私有记录，不是重放指令。
 
+### 重启后的 NV 阻断与恢复设计
+
+后续实际重启时，开机服务在射频启动前拒绝继续：旧启动的 `dirty.json` 仍在，三份普通 NV 工作副本有一份不匹配最后关闭检查点。记录不能证明这是强制重启还是清理失败。通过 USB SSH 恢复访问后，经单独授权归档旧副本和标记，只从已验证的普通只读备份恢复工作副本；一次受保护的无扫描启动及一次严格 LAN SSH 验证成功。这修复了当时的连接，不是重启修复。
+
+代码中的 `nv_reboot_rollback` 是固定 BSSID 直连配置的显式选择项，需要完全对应的新原生 probation 证明。服务在 RMTFS 获得文件之前，从匹配上次干净检查点的三份普通文件生成 root-only 只读快照（24 MiB），并把对应哈希写入运行标记。下次启动如果看到这类旧 boot 标记，且 WLAN/DSP 均关闭、无工作文件描述符、温度低于 40°C，则验证快照、归档被中断的工作文件、恢复并验证快照，最后归档旧标记。恢复中断时保留标记和原始归档，后续启动仍可恢复。不会把中断数据标记为干净，也不触及裸分区、原始备份、校准或凭据。当前 boot 的标记、没有快照引用的旧标记或验证失败仍需人工处理。
+
+此方案不改变一次自动连接、WPA3-SAE/PMF、5745 MHz、无扫描、无 fallback 或重试的要求。软件测试覆盖干净启动、异常关机后的回滚、拒绝坏快照与再次中断后的恢复。
+
+2026-11-28 经授权部署此配置。先正常停止旧服务并验证 NV 检查点关闭，新配置的原生 45 秒 probation 通过且完成清理，随后仅执行一次正常重启。新 boot 未手动启动 Wi-Fi：开机服务自动在 5745 MHz 连上，记录一次本地 BSS 播种、启用受保护 NV 快照、零重启，94 项资产一致。对 `${PHONE_LAN_IP}` 的唯一一次严格 LAN SSH 检查返回 0（0.497 秒），Wi-Fi 保持在线。证据位于仓库根目录相对路径 `out/wpa3-5g-live/sealed-nv-reboot-once/`，不可重放。此实机结果验证干净重启，不验证强制断电或实机异常恢复。
+
 ### 宿主机对照与本次扫描边界
 
 只读对照显示，Picasso 失败试验期间对应的宿主机当前仍能关联 `${PRIMARY_SSID}` 的 5 GHz/5745 MHz AP。Picasso 日志从 supplicant 扫描状态持续到 20 秒预算耗尽，没有 BSS、SAE、auth 或 assoc 事件。
@@ -199,6 +209,16 @@ A separately authorized bounded trial then used the same module and the correcte
 The operator separately approved leaving Wi-Fi connected and enabling boot autoconnect. The existing 7.3.1 boot service uses the verified isolated core; the native 45-second probation and the normal service use the same guarded configuration apart from duration. The BSSID was obtained solely from an existing host link without a scan and is retained only in the device's root-only configuration and load-time parameter. The affected entries of the 93-pin manifest were updated; the original core under `/lib/modules` was not replaced. The new configuration stayed RF-disabled until the matching native probation passed and cleaned up safely; only then was the normal service authorized and started once.
 
 The normal service connected at 5745 MHz with WPA3-SAE and PMF required. The single strict host-key-verified LAN SSH check to `${PHONE_LAN_IP}` returned 0 in 0.552 seconds. A subsequent read-only check confirmed that the service was still connected, all 93 pins matched, and USB SSH worked. Boot autoconnect is enabled but was not tested by rebooting. A lost link closes WLAN without automatic reconnection or fallback. Regulatory, RF power, NV and firewall policies were unchanged. Private records at the repository-root-relative `out/wpa3-5g-live/direct-persistent-start-output.log` and `out/wpa3-5g-live/direct-persistent-single-lan-check.json` are evidence, not replay instructions.
+
+### Reboot-time NV refusal and recovery design
+
+A later real reboot failed before enabling RF: an earlier boot's `dirty.json` remained, and one of the three ordinary NV working copies did not match the last closed checkpoint. Retained evidence does not establish whether the reboot was forced or cleanup failed. After USB SSH was restored, a separately authorized repair archived the files and marker and restored only working copies from verified, ordinary read-only backups. One guarded no-scan start and one strict LAN SSH check succeeded. That recovered the connection at the time, not the reboot path.
+
+The `nv_reboot_rollback` code is an explicit opt-in for the pinned-BSSID profile, requiring a new exact native probation proof. Before allowing RMTFS to open the files, the owner seals a root-only read-only snapshot (24 MiB) of the three ordinary copies matching the last clean checkpoint, then records their hashes in the owner marker. If a later boot sees such a marker, and WLAN/DSP are offline, no work descriptors are held, and temperature is below 40°C, it verifies the seal, archives interrupted working copies, restores and verifies the clean set, and only then archives the old marker. If interrupted again, it retains the marker and original archive for recovery on a later boot. It never adopts interrupted data as clean or accesses raw partitions, the original backups, calibration or credentials. Same-boot markers, older markers without a seal reference, and verification failures still require operator review.
+
+The design keeps one automatic connection, WPA3-SAE/PMF, 5745 MHz, no scans, no fallback and no retries. Software tests cover clean boot, rollback after an interruption, refusal of a bad seal, and recovery after an interrupted restore.
+
+The operator approved deployment on 2026-11-28. The old service stopped cleanly with a verified closed NV checkpoint. The new configuration passed a native 45-second probation and cleanup, then the phone was rebooted normally once. No manual Wi-Fi start was made on the new boot: the enabled service connected automatically at 5745 MHz, recorded one local BSS seed, armed the sealed NV checkpoint, and had zero restarts. All 94 assets matched. The single strict LAN SSH check to `${PHONE_LAN_IP}` returned 0 in 0.497 seconds, and Wi-Fi was left online. Evidence is under the repository-root-relative `out/wpa3-5g-live/sealed-nv-reboot-once/`; it is not replay authorization. This hardware result validates a clean reboot, not a forced power loss or hardware validation of interrupted shutdown recovery.
 
 ### Host comparison and this scan-stage boundary
 

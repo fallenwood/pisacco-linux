@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 
 SOURCE=Path('/opt/picasso-wifi/wifi-auto-service.py')
-SOURCE_SHA='29a9105f3026021561a8d0bd4614cf55df9d35a0c30ef896d1a4b3f48110096b'
+SOURCE_SHA='755a788c01657d8cbeb3ab857bae2f884cd3c1b86dc622149aea4639137db52c'
 
 
 def require(ok,message):
