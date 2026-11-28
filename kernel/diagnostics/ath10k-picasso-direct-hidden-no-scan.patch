@@ -1,0 +1,197 @@
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 2503f0a..63f203e 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -16,6 +16,7 @@
+ #include <linux/of.h>
+ #include <linux/bitfield.h>
+ #include <linux/random.h>
++#include <linux/hex.h>
+ 
+ #include "hif.h"
+ #include "core.h"
+@@ -41,6 +42,17 @@ module_param(picasso_channel149_scan_lock, bool, 0444);
+ MODULE_PARM_DESC(picasso_channel149_scan_lock,
+ 		"Picasso SNOC only: force scans to 5745 MHz/channel 149 only");
+ 
++/* Direct hidden-SSID join only; BSSID is supplied root-read-only at insertion. */
++bool picasso_direct_hidden_no_scan;
++static bool picasso_direct_hidden_consumed;
++module_param(picasso_direct_hidden_no_scan, bool, 0400);
++MODULE_PARM_DESC(picasso_direct_hidden_no_scan,
++		"Picasso SNOC only: no-RF-scan direct Chaldea/channel-149 BSS");
++static char *picasso_direct_bssid;
++module_param(picasso_direct_bssid, charp, 0400);
++MODULE_PARM_DESC(picasso_direct_bssid,
++		"Picasso direct Chaldea BSSID; root-only transient module argument");
++
+ /*********/
+ /* Rates */
+ /*********/
+@@ -6411,6 +6423,100 @@ static int ath10k_mac_tdls_vif_stations_count(struct ieee80211_hw *hw,
+ 	return data.num_tdls_stations;
+ }
+ 
++static int ath10k_picasso_direct_hidden_bss(struct ath10k *ar,
++					   struct ieee80211_vif *vif,
++					   struct cfg80211_scan_request *req)
++{
++	static const u8 ssid[] = "Chaldea";
++	static const u8 ies[] = {
++		WLAN_EID_SSID, sizeof(ssid) - 1, 'C', 'h', 'a', 'l', 'd', 'e', 'a',
++		WLAN_EID_SUPP_RATES, 8, 0x8c, 0x92, 0x98, 0x24, 0x30, 0x48, 0x60, 0x6c,
++		WLAN_EID_RSN, 30,
++		0x01, 0x00,
++		0x00, 0x0f, 0xac, 0x04,
++		0x01, 0x00,
++		0x00, 0x0f, 0xac, 0x04,
++		0x02, 0x00,
++		0x00, 0x0f, 0xac, 0x02,
++		0x00, 0x0f, 0xac, 0x08,
++		0x80, 0x00,
++		0x00, 0x00,
++		0x00, 0x0f, 0xac, 0x06,
++		WLAN_EID_RSNX, 1, 0x20,
++	};
++	struct cfg80211_scan_info info = {};
++	struct ieee80211_channel *channel;
++	struct ieee80211_rx_status *status;
++	struct ieee80211_mgmt *mgmt;
++	struct sk_buff *skb;
++	size_t frame_len;
++	u8 bssid[ETH_ALEN];
++	int i;
++	bool target;
++
++	if (!picasso_direct_hidden_no_scan)
++		return 0;
++	if (ar->hif.bus != ATH10K_BUS_SNOC ||
++	    !of_machine_is_compatible("xiaomi,picasso"))
++		return 0;
++	if (!picasso_channel149_scan_lock) {
++		ath10k_warn(ar, "Picasso direct no-scan rejected: channel lock is off\n");
++		return -EPERM;
++	}
++	if (READ_ONCE(picasso_direct_hidden_consumed))
++		return -EBUSY;
++
++	target = false;
++	for (i = 0; i < req->n_ssids; i++)
++		target |= req->ssids[i].ssid_len == sizeof(ssid) - 1 &&
++			  !memcmp(req->ssids[i].ssid, ssid, sizeof(ssid) - 1);
++	if (!target || !picasso_direct_bssid ||
++	    !mac_pton(picasso_direct_bssid, bssid) ||
++	    !is_valid_ether_addr(bssid)) {
++		ath10k_warn(ar, "Picasso direct no-scan rejected: target/BSSID unavailable\n");
++		return -EPERM;
++	}
++
++	channel = ieee80211_get_channel(ar->hw->wiphy, 5745);
++	if (!channel || channel->flags & IEEE80211_CHAN_DISABLED) {
++		ath10k_warn(ar, "Picasso direct no-scan rejected: channel 149 unavailable\n");
++		return -EPERM;
++	}
++
++	frame_len = offsetof(struct ieee80211_mgmt, u.probe_resp.variable) +
++		    sizeof(ies);
++	skb = dev_alloc_skb(frame_len);
++	if (!skb) {
++		ath10k_warn(ar, "Picasso direct no-scan BSS injection failed\n");
++		return -ENOMEM;
++	}
++	mgmt = (void *)skb_put(skb, frame_len);
++	memset(mgmt, 0, frame_len);
++	mgmt->frame_control = cpu_to_le16(IEEE80211_FTYPE_MGMT |
++					 IEEE80211_STYPE_PROBE_RESP);
++	memcpy(mgmt->da, vif->addr, ETH_ALEN);
++	memcpy(mgmt->sa, bssid, ETH_ALEN);
++	memcpy(mgmt->bssid, bssid, ETH_ALEN);
++	mgmt->u.probe_resp.beacon_int = cpu_to_le16(100);
++	mgmt->u.probe_resp.capab_info = cpu_to_le16(WLAN_CAPABILITY_ESS |
++						   WLAN_CAPABILITY_PRIVACY);
++	memcpy(mgmt->u.probe_resp.variable, ies, sizeof(ies));
++	status = IEEE80211_SKB_RXCB(skb);
++	memset(status, 0, sizeof(*status));
++	status->freq = channel->center_freq;
++	status->band = channel->band;
++	status->signal = -50;
++	status->rate_idx = 0;
++	status->encoding = RX_ENC_LEGACY;
++	WRITE_ONCE(picasso_direct_hidden_consumed, true);
++	/* Local in-memory receive processing only; no WMI/RF scan or TX probe. */
++	ieee80211_rx_ni(ar->hw, skb);
++
++	ath10k_info(ar, "Picasso direct hidden BSS: channel 149; no scan command or RF scan\n");
++	ieee80211_scan_completed(ar->hw, &info);
++	return 1;
++}
++
+ static int ath10k_hw_scan(struct ieee80211_hw *hw,
+ 			  struct ieee80211_vif *vif,
+ 			  struct ieee80211_scan_request *hw_req)
+@@ -6425,6 +6527,13 @@ static int ath10k_hw_scan(struct ieee80211_hw *hw,
+ 
+ 	mutex_lock(&ar->conf_mutex);
+ 
++	ret = ath10k_picasso_direct_hidden_bss(ar, vif, req);
++	if (ret) {
++		if (ret > 0)
++			ret = 0;
++		goto exit;
++	}
++
+ 	if (ath10k_mac_tdls_vif_stations_count(hw, vif) > 0) {
+ 		ret = -EBUSY;
+ 		goto exit;
+diff --git a/drivers/net/wireless/ath/ath10k/wmi.c b/drivers/net/wireless/ath/ath10k/wmi.c
+index cff8008..1629261 100644
+--- a/drivers/net/wireless/ath/ath10k/wmi.c
++++ b/drivers/net/wireless/ath/ath10k/wmi.c
+@@ -34,6 +34,7 @@ module_param(picasso_mgmt_status, bool, 0444);
+ MODULE_PARM_DESC(picasso_mgmt_status,
+ 		"Picasso SNOC auth/assoc completion status only; no payload or MAC");
+ static bool picasso_probe_tx_status;
++extern bool picasso_direct_hidden_no_scan;
+ module_param(picasso_probe_tx_status, bool, 0444);
+ MODULE_PARM_DESC(picasso_probe_tx_status,
+ 		"Picasso SNOC probe-request completion status only; no SSID/MAC/payload");
+@@ -2475,12 +2476,12 @@ wmi_process_mgmt_tx_comp(struct ath10k *ar, struct mgmt_tx_compl_params *param)
+ 
+ 	if (ar->hif.bus == ATH10K_BUS_SNOC &&
+ 	    of_machine_is_compatible("xiaomi,picasso") && msdu->len >= 24 &&
+-	    (picasso_probe_tx_status || picasso_mgmt_status)) {
++	    (picasso_probe_tx_status || picasso_mgmt_status || picasso_direct_hidden_no_scan)) {
+ 		struct ieee80211_hdr *hdr = (void *)msdu->data;
+ 
+ 		if ((picasso_probe_tx_status &&
+ 		     ieee80211_is_probe_req(hdr->frame_control)) ||
+-		    (picasso_mgmt_status &&
++		    ((picasso_mgmt_status || picasso_direct_hidden_no_scan) &&
+ 		     (ieee80211_is_auth(hdr->frame_control) ||
+ 		      ieee80211_is_assoc_req(hdr->frame_control) ||
+ 		      ieee80211_is_reassoc_req(hdr->frame_control))))
+@@ -2653,5 +2654,24 @@ int ath10k_wmi_event_mgmt_rx(struct ath10k *ar, struct sk_buff *skb)
+ 	hdr = (struct ieee80211_hdr *)skb->data;
+ 	fc = le16_to_cpu(hdr->frame_control);
+ 
++	if (picasso_direct_hidden_no_scan &&
++	    ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso") &&
++	    (ieee80211_is_auth(hdr->frame_control) ||
++	     ieee80211_is_assoc_resp(hdr->frame_control) ||
++	     ieee80211_is_reassoc_resp(hdr->frame_control)) &&
++	    skb->len >= offsetof(struct ieee80211_mgmt, u.assoc_resp.variable)) {
++		struct ieee80211_mgmt *mgmt = (void *)hdr;
++		u16 result;
++
++		if (ieee80211_is_auth(hdr->frame_control))
++			result = le16_to_cpu(mgmt->u.auth.status_code);
++		else
++			result = le16_to_cpu(mgmt->u.assoc_resp.status_code);
++		ath10k_info(ar,
++			    "Picasso mgmt RX observation: fc %04x status %u signal %d len %u\n",
++			    fc, result, status->signal, skb->len);
++	}
++
+ 	/* Firmware is guaranteed to report all essential management frames via
+ 	 * WMI while it can deliver some extra via HTT. Since there can be

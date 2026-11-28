@@ -1,0 +1,79 @@
+--- a/drivers/net/wireless/ath/ath10k/wmi.c
++++ b/drivers/net/wireless/ath/ath10k/wmi.c
+@@ -37,6 +37,12 @@
+ module_param(picasso_probe_tx_status, bool, 0444);
+ MODULE_PARM_DESC(picasso_probe_tx_status,
+ 		"Picasso SNOC probe-request completion status only; no SSID/MAC/payload");
++
++/* Read-only scan-stage correlation. Never changes scan state or results. */
++static bool picasso_scan_status;
++module_param(picasso_scan_status, bool, 0444);
++MODULE_PARM_DESC(picasso_scan_status,
++		 "Picasso SNOC scan/reason/channel-info metadata only; no BSS or MAC");
+
+ /* MAIN WMI cmd track */
+ static struct wmi_cmd_map wmi_cmd_map = {
+@@ -2256,6 +2262,12 @@
+ 		   event_type, reason, freq, req_id, scan_id, vdev_id,
+ 		   ath10k_scan_state_str(ar->scan.state), ar->scan.state);
+
++	if (picasso_scan_status && ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso"))
++		ath10k_info(ar,
++			    "Picasso scan observation: type %d reason %d freq %u state %d\n",
++			    event_type, reason, freq, ar->scan.state);
++
+ 	switch (event_type) {
+ 	case WMI_SCAN_EVENT_STARTED:
+ 		ath10k_wmi_event_scan_started(ar);
+@@ -2850,6 +2862,13 @@
+ 		   ch_info_param.err_code, ch_info_param.freq, ch_info_param.cmd_flags,
+ 		   ch_info_param.noise_floor, ch_info_param.rx_clear_count,
+ 		   ch_info_param.cycle_count);
++
++	if (picasso_scan_status && ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso"))
++		ath10k_info(ar,
++			    "Picasso chan-info observation: freq %u flags 0x%x err %u\n",
++			    ch_info_param.freq, ch_info_param.cmd_flags,
++			    ch_info_param.err_code);
+
+ 	spin_lock_bh(&ar->data_lock);
+
+--- a/drivers/net/wireless/ath/ath10k/htt_rx.c
++++ b/drivers/net/wireless/ath/ath10k/htt_rx.c
+@@ -7,6 +7,8 @@
+  */
+
+ #include <linux/export.h>
++#include <linux/moduleparam.h>
++#include <linux/of.h>
+
+ #include "core.h"
+ #include "htc.h"
+@@ -18,6 +20,12 @@
+
+ #include <linux/log2.h>
+ #include <linux/bitfield.h>
++
++/* Read-only data-TX completion correlation; not a completion handler change. */
++static bool picasso_tx_completions;
++module_param(picasso_tx_completions, bool, 0444);
++MODULE_PARM_DESC(picasso_tx_completions,
++		 "Picasso SNOC HTT data-TX status/count only; no payload or MAC");
+
+ /* when under memory pressure rx ring refill may fail and needs a retry */
+ #define HTT_RX_RING_REFILL_RETRY_MS 50
+@@ -2958,6 +2966,12 @@
+ 	u16 ppdu_info_offset = 0, peer_id;
+ 	u32 tx_duration;
+
++	if (picasso_tx_completions && ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso"))
++		ath10k_info(ar,
++			    "Picasso data-TX observation: status %d msdus %u\n",
++			    status, resp->data_tx_completion.num_msdus);
++
+ 	switch (status) {
+ 	case HTT_DATA_TX_STATUS_NO_ACK:
+ 		tx_done.status = HTT_TX_COMPL_STATE_NOACK;

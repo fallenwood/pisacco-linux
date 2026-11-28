@@ -20,6 +20,13 @@ class AuthEvidence(unittest.TestCase):
   self.assertTrue(proof['handshake_verified'])
   self.assertFalse(proof['wpa_cli_socket_required'])
   self.assertFalse(proof['secret_properties_read'])
+ def test_wpa3_sae_handshake_has_specific_protocol_evidence(self):
+  proof=m.verify_ccmp_handshake(rows((10,KEY),(11,CON)),9,rsn_only=True,key_mgmt='sae')
+  self.assertTrue(proof['handshake_verified'])
+  self.assertEqual(proof['key_mgmt'],'sae')
+  self.assertIn('WPA3-Personal',proof['protocol'])
+  with self.assertRaises(ValueError):
+   m.verify_ccmp_handshake(rows((10,KEY),(11,CON)),9,rsn_only=True,key_mgmt='owe')
  def test_stale_mismatched_cipher_peer_or_interface_rejected(self):
   for log in (rows((1,KEY),(2,CON)),rows((10,KEY.replace('GTK=CCMP','GTK=TKIP')),(11,CON)),rows((10,KEY),(11,CON.replace(PEER,'00:11:22:33:44:66'))),rows((10,KEY.replace('wlan0','wlan1')),(11,CON))):
    with self.assertRaises(ValueError):m.verify_ccmp_handshake(log,9,rsn_only=True)

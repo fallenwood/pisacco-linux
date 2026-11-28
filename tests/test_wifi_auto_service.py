@@ -15,6 +15,31 @@ s=importlib.util.spec_from_file_location('wifi_auto',ROOT/'tools/wifi-auto-servi
 
 
 class WifiAutoTests(unittest.TestCase):
+ def test_direct_core_options_are_opt_in_and_pin_unicast_bssid(self):
+  self.assertEqual(A.direct_core_options({}), ({}, {}))
+  peer='02:00:00:00:00:01'
+  options,readback=A.direct_core_options({'direct_bssid':peer})
+  self.assertEqual(options,{'picasso_channel149_scan_lock':'1',
+      'picasso_direct_hidden_no_scan':'1','picasso_direct_bssid':peer})
+  self.assertEqual(readback,{'picasso_channel149_scan_lock':'Y',
+      'picasso_direct_hidden_no_scan':'Y','picasso_direct_bssid':peer})
+  for invalid in (None,'','00:00:00:00:00:00','ff:ff:ff:ff:ff:ff','02:00:00:00:00:01\n'):
+   with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError,'Invalid private direct BSSID'):
+    A.direct_core_options({'direct_bssid':invalid})
+ def test_direct_link_rejects_lost_association_or_changed_ap(self):
+  cfg={'direct_bssid':'02:00:00:00:00:01'}
+  link='Connected to 02:00:00:00:00:01 (on wlan0)\n\tfreq: 5745.0\n'
+  A.require_direct_link(cfg,link)
+  for bad in ('Not connected.',link.replace('5745','5240'),link.replace('00:01','00:02')):
+   with self.assertRaisesRegex(RuntimeError,'Pinned direct channel-149 link missing or changed'):
+    A.require_direct_link(cfg,bad)
+  A.require_direct_link({},'Not connected.')
+ def test_direct_activation_refuses_other_bands_and_second_attempts(self):
+  o=A.Service.__new__(A.Service);o.cfg={'direct_bssid':'02:00:00:00:00:01'}
+  for band,attempts in (('bg',[]),('a',[{'nmcli_returncode':3}])):
+   o.record={'attempts':attempts}
+   with self.assertRaisesRegex(RuntimeError,'Only one direct 5 GHz attempt'):
+    o.activate(A.NAMES[0],band,20)
  def test_ipv6_profile_policy_is_checked_before_activation_and_used_for_disconnect(self):
   for name in ('wifi-auto-service','wifi-service'):
    spec=importlib.util.spec_from_file_location('profile_worker',ROOT/'tools'/(name+'.py'))
@@ -25,7 +50,7 @@ class WifiAutoTests(unittest.TestCase):
     with self.subTest(worker=name,enabled=enabled,actual=actual):
      obj=worker.Service.__new__(worker.Service);obj.cfg={'ipv6_auto':enabled};obj.rules=rules;obj.network=rules.network_policy(obj.cfg)
      obj.record={'attempts':[]};obj.identity=lambda:None;obj.audit=lambda **kw:None;obj.save=lambda:None;calls=[]
-     values={'802-11-wireless.ssid':worker.NAMES[0],'802-11-wireless.band':'a','802-11-wireless.hidden':'yes','802-11-wireless.powersave':'disable','802-11-wireless.cloned-mac-address':'permanent','802-11-wireless-security.key-mgmt':'wpa-psk','802-11-wireless-security.proto':'rsn','802-11-wireless-security.pairwise':'ccmp','802-11-wireless-security.group':'ccmp','802-11-wireless-security.psk-flags':'2','connection.autoconnect':'no','connection.zone':'drop','ipv4.method':'auto','ipv6.method':actual,'ipv6.may-fail':'yes'}
+     values={'802-11-wireless.ssid':worker.NAMES[0],'802-11-wireless.band':'a','802-11-wireless.channel':'149','802-11-wireless.hidden':'yes','802-11-wireless.powersave':'disable','802-11-wireless.cloned-mac-address':'permanent','802-11-wireless-security.key-mgmt':'wpa-psk','802-11-wireless-security.proto':'rsn','802-11-wireless-security.pairwise':'ccmp','802-11-wireless-security.group':'ccmp','802-11-wireless-security.psk-flags':'2','connection.autoconnect':'no','connection.zone':'drop','ipv4.method':'auto','ipv6.method':actual,'ipv6.may-fail':'yes'}
      obj.text=lambda args:values[args[2]]
      obj.run=lambda args,**kw:(calls.append(args) or (0,''))
      if enabled and actual=='disabled':
@@ -35,6 +60,32 @@ class WifiAutoTests(unittest.TestCase):
       self.assertTrue(obj.activate(worker.NAMES[0],'a',20))
       profile=rules.profile_name(obj.cfg,worker.NAMES[0]);self.assertIn(profile,calls[0])
       obj.disconnect(worker.NAMES[0]);self.assertEqual(calls[-1][-1],profile)
+ def test_wpa3_sae_profile_uses_sae_passwd_file(self):
+  spec=importlib.util.spec_from_file_location('sae_worker',ROOT/'tools/wifi-auto-service.py')
+  worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
+  rules_spec=importlib.util.spec_from_file_location('sae_rules',ROOT/'tools/wifi-fallback-policy.py')
+  rules=importlib.util.module_from_spec(rules_spec);rules_spec.loader.exec_module(rules)
+  o=worker.Service.__new__(worker.Service);o.cfg={};o.rules=rules;o.network=rules.network_policy(o.cfg)
+  o.record={'attempts':[]};o.identity=lambda:None;o.audit=lambda **kw:None;o.save=lambda:None
+  values={'802-11-wireless.ssid':worker.NAMES[0],'802-11-wireless.band':'a','802-11-wireless.channel':'149','802-11-wireless.hidden':'yes','802-11-wireless.powersave':'disable','802-11-wireless.cloned-mac-address':'permanent','802-11-wireless-security.key-mgmt':'sae','802-11-wireless-security.pmf':'3','802-11-wireless-security.proto':'rsn','802-11-wireless-security.pairwise':'ccmp','802-11-wireless-security.group':'ccmp','802-11-wireless-security.psk-flags':'2','connection.autoconnect':'no','connection.zone':'drop','ipv4.method':'auto','ipv6.method':'disabled','ipv6.may-fail':'yes'}
+  o.text=lambda args:values[args[2]];calls=[];o.run=lambda args,**kw:(calls.append(args) or (0,''))
+  sae_policy=lambda:json.dumps({'targets':['Chaldea'],'key_mgmt':'sae','no_2_4ghz':True})
+  with patch.object(rules,'private_file',return_value=SimpleNamespace(read_text=sae_policy)):
+   self.assertTrue(o.activate(worker.NAMES[0],'a',20))
+  self.assertEqual(o.active_key_mgmt,'sae')
+  self.assertTrue(calls[0][-1].endswith(worker.NAMES[0]+'.sae.passwd'))
+  self.assertEqual(o.record['attempts'][0]['key_mgmt'],'sae')
+ def test_channel_149_is_required_before_activation(self):
+  spec=importlib.util.spec_from_file_location('channel_worker',ROOT/'tools/wifi-auto-service.py')
+  worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
+  rules_spec=importlib.util.spec_from_file_location('channel_rules',ROOT/'tools/wifi-fallback-policy.py')
+  rules=importlib.util.module_from_spec(rules_spec);rules_spec.loader.exec_module(rules)
+  o=worker.Service.__new__(worker.Service);o.cfg={};o.rules=rules;o.network=rules.network_policy(o.cfg)
+  o.record={'attempts':[]};o.identity=lambda:None;o.audit=lambda **kw:None;o.save=lambda:None
+  base={'802-11-wireless.band':'a','802-11-wireless.channel':'149','802-11-wireless.ssid':'Chaldea','802-11-wireless.hidden':'yes','802-11-wireless.powersave':'disable','802-11-wireless.cloned-mac-address':'permanent','802-11-wireless-security.key-mgmt':'wpa-psk','802-11-wireless-security.proto':'rsn','802-11-wireless-security.pairwise':'ccmp','802-11-wireless-security.group':'ccmp','802-11-wireless-security.psk-flags':'2','connection.autoconnect':'no','connection.zone':'drop','ipv4.method':'auto','ipv6.method':'disabled','ipv6.may-fail':'yes'}
+  base['802-11-wireless.channel']='0';calls=[];o.text=lambda args:base[args[2]];o.run=lambda args,**kw:(calls.append(args) or (0,''))
+  with self.assertRaisesRegex(RuntimeError,'802-11-wireless.channel'):o.activate('Chaldea','a',20)
+  self.assertFalse(calls)
  def test_shutdown_disarms_runtime_watchdog_in_actual_notification(self):
   with tempfile.TemporaryDirectory() as d,socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as receiver:
    address=str(Path(d)/'notify');receiver.bind(address);receiver.settimeout(1)

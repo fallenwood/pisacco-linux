@@ -1,0 +1,58 @@
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -34,6 +34,12 @@
+ module_param(picasso_ht20_only, bool, 0444);
+ MODULE_PARM_DESC(picasso_ht20_only,
+ 		"Picasso SNOC only: advertise HT20/legacy, not HT40 or VHT");
++
++/* Exact fixed scan target; no regulatory/power/channel-list write. */
++static bool picasso_channel149_scan_lock;
++module_param(picasso_channel149_scan_lock, bool, 0444);
++MODULE_PARM_DESC(picasso_channel149_scan_lock,
++		"Picasso SNOC only: force scans to 5745 MHz/channel 149 only");
+ 
+ /*********/
+ /* Rates */
+@@ -6476,11 +6482,24 @@
+ 		ether_addr_copy(arg->mac_mask.addr, req->mac_addr_mask);
+ 	}
+ 
+-	if (req->n_channels) {
++	if (picasso_channel149_scan_lock &&
++	    ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso")) {
++		arg->n_channels = 1;
++		arg->channels[0] = 5745;
++	} else if (req->n_channels) {
+ 		arg->n_channels = req->n_channels;
+ 		for (i = 0; i < arg->n_channels; i++)
+ 			arg->channels[i] = req->channels[i]->center_freq;
+ 	}
++
++	if (picasso_channel149_scan_lock &&
++	    ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso"))
++		ath10k_info(ar,
++			    "Picasso channel-149 scan request: upstream_channels %u wmi_channels %u n_ssids %u passive %u\n",
++			    req->n_channels, arg->n_channels, arg->n_ssids,
++			    !!(arg->scan_ctrl_flags & WMI_SCAN_FLAG_PASSIVE));
+ 
+ 	/* if duration is set, default dwell times will be overwritten */
+ 	if (req->duration) {
+@@ -7953,6 +7972,16 @@
+ 	u32 scan_time_msec;
+ 
+ 	mutex_lock(&ar->conf_mutex);
++
++	if (picasso_channel149_scan_lock &&
++	    ar->hif.bus == ATH10K_BUS_SNOC &&
++	    of_machine_is_compatible("xiaomi,picasso") &&
++	    chan->center_freq != 5745) {
++		ath10k_warn(ar, "Picasso channel-149 scan lock rejected off-channel %d MHz\n",
++			    chan->center_freq);
++		ret = -EPERM;
++		goto exit;
++	}
+ 
+ 	if (ath10k_mac_tdls_vif_stations_count(hw, vif) > 0) {
+ 		ret = -EBUSY;

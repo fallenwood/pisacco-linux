@@ -94,9 +94,10 @@ class ServiceSafetyTests(unittest.TestCase):
         with patch.object(svc,'temperatures',return_value={'sensor':35000}):obj.guard()
         self.assertIn('Controller progress lease expired',obj.failure)
 
-    def test_isolated_2g_diagnostic_cannot_run_unbounded(self):
+    def test_24ghz_diagnostics_are_disabled(self):
         text=(ROOT/'tools/wifi-service.py').read_text()
-        self.assertIn("require(self.cfg.get('probation_seconds',0)>0,'2G-only diagnosis must remain bounded')",text)
+        self.assertIn("require(not self.cfg.get('diagnostic_2g_only',False),'2.4 GHz diagnostics are disabled')",text)
+        self.assertNotIn("activate('Chaldea-2.4G'",text)
 
     def test_no_default_enable_in_credential_entry(self):
         text=(ROOT/'tools/enter-wifi-autoconnect.py').read_text()

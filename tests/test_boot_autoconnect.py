@@ -57,6 +57,7 @@ class BootAutoconnectTests(unittest.TestCase):
         class Base:
             def __init__(self):
                 self.record = {}
+                self.cfg = {}
                 self.rules = POLICY
 
             def startup(self):
@@ -64,7 +65,7 @@ class BootAutoconnectTests(unittest.TestCase):
 
             def activate(self, ssid, band, seconds):
                 calls.append(('activate', ssid, band, seconds))
-                return primary_success or ssid == 'Chaldea-2.4G'
+                return primary_success
 
             def disconnect(self, ssid):
                 calls.append(('disconnect', ssid))
@@ -83,16 +84,15 @@ class BootAutoconnectTests(unittest.TestCase):
         adapter = SimpleNamespace(service_type=lambda *parts: Base)
         return AUTO.service_type(adapter, ())(), calls, Base
 
-    def test_guarded_startup_then_primary_timeout_then_validated_fallback(self):
+    def test_primary_timeout_never_falls_back_to_24ghz(self):
         controller, calls, _ = self.controller()
-        controller.startup()
+        with self.assertRaises(RuntimeError):
+            controller.startup()
         self.assertEqual(calls, [
             'guarded_startup', ('activate', 'Chaldea', 'a', 20),
-            ('disconnect', 'Chaldea'), ('activate', 'Chaldea-2.4G', 'bg', 25),
-            ('validate', 'Chaldea-2.4G'),
+            ('disconnect', 'Chaldea'),
         ])
-        self.assertTrue(controller.record['boot_autoconnect_completed'])
-        self.assertEqual(controller.record['ssid'], 'Chaldea-2.4G')
+        self.assertNotIn('boot_autoconnect_completed', controller.record)
 
     def test_primary_success_does_not_attempt_fallback(self):
         controller, calls, _ = self.controller(primary_success=True)
@@ -114,6 +114,18 @@ class BootAutoconnectTests(unittest.TestCase):
         self.assertFalse(controller.record['automatic_reconnection_enabled'])
         for method in ('activate', 'validate', 'disconnect'):
             self.assertIs(getattr(type(controller), method), getattr(base, method))
+
+    def test_direct_monitor_closes_on_link_loss_without_retry(self):
+        controller, calls, _ = self.controller(primary_success=True)
+        controller.startup()
+        controller.cfg['direct_bssid'] = '02:00:00:00:00:01'
+        calls.clear()
+        controller.record.update(association_observed_ssid=None, association_authorized_observed=False)
+        with self.assertRaisesRegex(RuntimeError, 'Authorized direct WLAN link lost'):
+            controller.radio_monitor()
+        self.assertEqual(calls, ['guarded_monitor'])
+        self.assertTrue(controller.record['ordinary_link_loss_closes_radio'])
+        self.assertFalse(controller.record['automatic_reconnection_enabled'])
 
     def test_exact_raw_CN_parent_is_unchanged(self):
         self.assertEqual(

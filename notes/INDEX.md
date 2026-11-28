@@ -342,6 +342,7 @@ checking.
 | [WIFI-CONNECTION-TEST.md](WIFI-CONNECTION-TEST.md) | 认证失败的原生试验记录 / Native authentication-failure trial |
 | [WIFI-DIAGNOSTIC-PATCHES.md](WIFI-DIAGNOSTIC-PATCHES.md) | 可选诊断补丁、独立构建和清理要求 / Optional diagnostic patches, separate build and cleanup requirements |
 | [WIFI-TX-DIAGNOSTICS.md](WIFI-TX-DIAGNOSTICS.md) | 管理帧状态与 HT20 诊断 / Management-frame status and HT20 diagnosis |
+| [WIFI-CHAN41-TX-REVIEW.md](WIFI-CHAN41-TX-REVIEW.md) | `freq=0/idx 41` 源码解释、5745 MHz 无扫描直连与单次 LAN SSH 验证 / Source explanation of `freq=0/idx 41`, no-scan direct association at 5745 MHz, and one-shot LAN SSH verification |
 | [WIFI-2G-PREPARATION.md](WIFI-2G-PREPARATION.md) | 2.4 GHz 试验准备 / 2.4 GHz trial preparation |
 | [WIFI-2G-CONNECTION.md](WIFI-2G-CONNECTION.md) | 2.4 GHz 关联、掉线与后续试验 / 2.4 GHz association, loss and subsequent trials |
 | [WIFI-NETWORK.md](WIFI-NETWORK.md) | WPA2、DHCP、DNS、证书 HTTPS 与监管核验 / WPA2, DHCP, DNS, certificate HTTPS and regulatory checks |

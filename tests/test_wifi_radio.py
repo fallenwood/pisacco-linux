@@ -15,9 +15,9 @@ s=importlib.util.spec_from_file_location('wifi_radio',ROOT/'tools/wifi-radio-ser
 class WifiRadioTests(unittest.TestCase):
  def fake_radio(self,zone='drop'):
   class Base:
-   def __init__(self):self.record={'children':['stub']};self.link='Not connected.\n';self.commands=[];self.zone=zone
+   def __init__(self):self.record={'children':['stub']};self.link='Not connected.\n';self.commands=[];self.zone=zone;self.effective='global\ncountry CN: reviewed\n';self.audit_calls=0
    def identity(self):pass
-   def audit(self,**kwargs):return {'audited':True}
+   def audit(self,**kwargs):self.audit_calls+=1;return {'audited':True}
    def activate(self,*args):raise AssertionError('No automatic activation allowed')
    def run(self,args,**kwargs):return 0,self.zone
    def text(self,args):
@@ -26,6 +26,7 @@ class WifiRadioTests(unittest.TestCase):
     if args==['firewall-cmd','--zone=drop','--add-interface=wlan0']:self.zone='drop';return 'success\n'
     if args[0]=='firewall-cmd':return self.zone+'\n'
     if args[:3]==['ip','-j','link']:return json.dumps([{'ifname':'wlan0','flags':['UP'],'operstate':'DOWN'}])
+    if args==['iw','reg','get']:return self.effective
     if args[-1]=='link':return self.link
     if args[-1]=='power_save':return 'Power save: off\n'
     if args[-2:]==['station','dump']:return ''
@@ -52,6 +53,15 @@ class WifiRadioTests(unittest.TestCase):
   with patch.object(Path,'read_text',return_value='1094400'):
    o.radio_monitor();o.link='Not connected.\n';o.radio_monitor()
   self.assertEqual(o.record['status'],'radio_up_idle');self.assertIsNone(o.record['association_observed_ssid']);self.assertTrue(o.record['administrative_up'])
+ def test_full_regulatory_audit_is_bounded_and_domain_change_forces_it(self):
+  o=self.fake_radio();times=iter((1,2,32,33,34))
+  with patch.object(Path,'read_text',return_value='1094400'),patch.object(R.time,'monotonic',side_effect=lambda:next(times)):
+   o.radio_monitor();o.radio_monitor();self.assertTrue(o.record['regulatory_full_audit_cached']);o.radio_monitor()
+  self.assertEqual(o.audit_calls,2)
+  self.assertFalse(o.record['regulatory_full_audit_cached'])
+  o.effective='global\ncountry US: changed\n'
+  with patch.object(Path,'read_text',return_value='1094400'),patch.object(R.time,'monotonic',return_value=33):o.radio_monitor()
+  self.assertEqual(o.audit_calls,3)
  def test_unassigned_firewall_binding_reasserted_not_other_zone(self):
   o=self.fake_radio('')
   with patch.object(Path,'read_text',return_value='1094400'):o.radio_monitor()

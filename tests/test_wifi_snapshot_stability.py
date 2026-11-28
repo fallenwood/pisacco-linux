@@ -244,6 +244,7 @@ class GatewayKeepaliveTests(unittest.TestCase):
         with patch.object(Path, 'read_text', return_value='1094400'), patch.object(s, 'gateway_keepalive') as keep:
             s.radio_monitor()
             keep.assert_called_once()
+        s.last_full_regulatory_audit = float('-inf')
         with patch.object(Path, 'read_text', return_value='1094400'), patch.object(s, 'gateway_keepalive') as keep:
             with patch.object(s, 'audit', side_effect=ValueError('CN limit violated')):
                 with self.assertRaises(ValueError):

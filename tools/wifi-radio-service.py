@@ -16,8 +16,9 @@ import sys
 import time
 
 SOURCE=Path('/opt/picasso-wifi/wifi-auto-service.py')
-SOURCE_SHA='2a4bde6e352dfe9772e5ee718a668432bbeb440ca643038793df6b44236232cc'
-NAMES=('Chaldea','Chaldea-2.4G')
+SOURCE_SHA='29a9105f3026021561a8d0bd4614cf55df9d35a0c30ef896d1a4b3f48110096b'
+NAMES=('Chaldea',)
+FULL_REGULATORY_AUDIT_INTERVAL_SECONDS=30
 
 
 def require(ok,message):
@@ -82,7 +83,19 @@ def service_type(base):
                 self.text(['firewall-cmd','--zone=drop','--add-interface=wlan0'])
             require(self.text(['firewall-cmd','--get-zone-of-interface=wlan0']).strip()=='drop','WLAN drop zone changed')
             changed=metadata['ssid']!=self.record.get('association_observed_ssid')
-            self.record['radio_sg_audit']=self.audit(reapply=bool(changed and metadata['ssid']))
+            effective=self.text(['iw','reg','get'])
+            previous=getattr(self,'accepted_regulatory_domain',None)
+            now=time.monotonic();last=getattr(self,'last_full_regulatory_audit',float('-inf'))
+            due=now-last>=FULL_REGULATORY_AUDIT_INTERVAL_SECONDS or changed or previous is None
+            if previous is not None and effective!=previous:due=True
+            if due:
+                self.record['radio_sg_audit']=self.audit(reapply=bool(changed and metadata['ssid']))
+                self.accepted_regulatory_domain=self.text(['iw','reg','get'])
+                self.last_full_regulatory_audit=now
+                self.record['regulatory_full_audit_interval_seconds']=FULL_REGULATORY_AUDIT_INTERVAL_SECONDS
+                self.record['regulatory_full_audit_cached']=False
+            else:
+                self.record['regulatory_full_audit_cached']=True
             state=check_link_flags(json.loads(self.text(['ip','-j','link','show','dev','wlan0'])))
             require('off' in self.text(['iw','dev','wlan0','get','power_save']),'Power-save policy changed')
             station=self.text(['iw','dev','wlan0','station','dump'])

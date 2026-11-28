@@ -32,7 +32,7 @@ STATE=Path('/var/lib/picasso-wifi')
 RUN=Path('/run/picasso-wifi')
 WORK=Path('/var/lib/picasso-wifi-nv/work-wifi2')
 CREDENTIALS=STATE/'credentials'
-NAMES=('Chaldea','Chaldea-2.4G')
+NAMES=('Chaldea',)
 FIRMWARE='qcom/sm7250/picasso/modem.mdt'
 
 
@@ -258,9 +258,12 @@ class Service:
         require(work_hashes()==json.loads((STATE/'work-checkpoint.json').read_text()),'Private work checkpoint changed')
         require(not self.text(['iw','dev']).strip(),'Existing WLAN refused')
         require(not list(Path('/sys/class/remoteproc').glob('*')) or all(p.read_text().strip()=='offline' for p in Path('/sys/class/remoteproc').glob('*/state')),'Active DSP refused')
-        for name in NAMES:self.rules.private_file(CREDENTIALS/(name+'.passwd'),65,255)
+        for name in NAMES:
+            self.rules.private_file(CREDENTIALS/(name+'.passwd'),65,255)
+            sae=CREDENTIALS/(name+'.sae.passwd')
+            if os.path.lexists(sae):self.rules.private_file(sae,35,128)
         consent=json.loads(self.rules.private_file(CREDENTIALS/'consent.json').read_text())
-        require(consent['targets']==list(NAMES) and '1094400' in consent['scope'],'Missing explicit persistent/CPU-cap consent')
+        require(all(name in consent['targets'] for name in NAMES) and '1094400' in consent['scope'],'Missing explicit persistent/CPU-cap consent')
         for path,sha in self.cfg['file_sha256'].items():require(digest(path)==sha,'Installed asset hash changed')
         require(digest(self.cfg['installed_core_path'])==self.cfg['installed_core_sha256'],'Installed baseline core changed')
         module=load('provision-wlan-mac');rec=json.loads(self.rules.private_file('/var/lib/picasso-wifi-nv/dms-wlan-mac-query-20261027.json').read_text())
@@ -367,11 +370,23 @@ class Service:
             frequencies=load('wifi-bss').active_2g_frequencies(self.text(['iw','phy',phy,'info']))
             self.run(['iw','dev','wlan0','scan','freq',*map(str,frequencies),'ssid',ssid],timeout=5,check=False)
         profile=self.rules.profile_name(self.cfg,ssid)
-        for key,value in [('802-11-wireless.ssid',ssid),('802-11-wireless.band',band),('802-11-wireless.hidden','yes'),('802-11-wireless.powersave','disable'),('802-11-wireless.cloned-mac-address','permanent'),('802-11-wireless-security.key-mgmt','wpa-psk'),('802-11-wireless-security.proto','rsn'),('802-11-wireless-security.pairwise','ccmp'),('802-11-wireless-security.group','ccmp'),('802-11-wireless-security.psk-flags','2'),('connection.autoconnect','no'),('connection.zone','drop'),('ipv4.method','auto'),('ipv6.method',self.network['ipv6_method']),('ipv6.may-fail','yes')]:
+        key_mgmt=self.text(['nmcli','-g','802-11-wireless-security.key-mgmt','connection','show',profile]).strip()
+        security=self.rules.security_policy(key_mgmt)
+        if key_mgmt=='sae':
+            pmf=self.text(['nmcli','-g','802-11-wireless-security.pmf','connection','show',profile]).strip()
+            require(pmf in ('optional','required'),'WPA3 SAE requires PMF optional or required')
+        for key,value in [('802-11-wireless.ssid',ssid),('802-11-wireless.band',band),('802-11-wireless.channel',str(self.rules.channel_policy(ssid,band))),('802-11-wireless.hidden','yes'),('802-11-wireless.powersave','disable'),('802-11-wireless.cloned-mac-address','permanent'),('802-11-wireless-security.key-mgmt',key_mgmt),('802-11-wireless-security.proto','rsn'),('802-11-wireless-security.pairwise','ccmp'),('802-11-wireless-security.group','ccmp'),('802-11-wireless-security.psk-flags','2'),('connection.autoconnect','no'),('connection.zone','drop'),('ipv4.method','auto'),('ipv6.method',self.network['ipv6_method']),('ipv6.may-fail','yes')]:
             require(self.text(['nmcli','-g',key,'connection','show',profile]).strip()==value,'Unsafe profile property '+key)
+        self.active_key_mgmt=key_mgmt
+        credential=CREDENTIALS/self.rules.credential_name(ssid,key_mgmt)
+        passwd_args=['passwd-file',str(CREDENTIALS/(ssid+'.passwd'))]
+        if key_mgmt=='sae':
+            self.rules.private_file(credential,35,128);passwd_args[1]=str(credential)
+            sae_consent=json.loads(self.rules.private_file(CREDENTIALS/'sae-consent.json').read_text())
+            require(sae_consent.get('targets')==list(NAMES) and sae_consent.get('no_2_4ghz') is True and sae_consent.get('key_mgmt')=='sae','Missing explicit 5GHz WPA3 SAE consent')
         self.cutoff=float(Path('/proc/uptime').read_text().split()[0]);start=time.monotonic()
-        code,_=self.run(['nmcli','--wait',str(seconds),'connection','up','id',profile,'ifname','wlan0','passwd-file',str(CREDENTIALS/(ssid+'.passwd'))],timeout=seconds+4,check=False)
-        self.record['attempts'].append({'ssid':ssid,'nmcli_returncode':code,'elapsed_seconds':round(time.monotonic()-start,3),'budget_seconds':seconds});self.save()
+        code,_=self.run(['nmcli','--wait',str(seconds),'connection','up','id',profile,'ifname','wlan0',*passwd_args],timeout=seconds+4,check=False)
+        self.record['attempts'].append({'ssid':ssid,'key_mgmt':key_mgmt,'protocol':security['protocol'],'nmcli_returncode':code,'elapsed_seconds':round(time.monotonic()-start,3),'budget_seconds':seconds});self.save()
         return code==0
 
     def disconnect(self,ssid):self.run(['nmcli','--wait','3','connection','down',self.rules.profile_name(self.cfg,ssid)],timeout=5,check=False)
@@ -385,7 +400,7 @@ class Service:
         require(re.search(r'authorized:\s+yes\b',self.text(['iw','dev','wlan0','station','dump'])),'Station not authorized')
         require(any(l.strip()=='SSID: '+ssid for l in self.text(['iw','dev','wlan0','link']).splitlines()),'Unexpected associated SSID')
         require(self.text(['nmcli','-g','GENERAL.STATE','device','show','wlan0']).strip().startswith('100 '),'NM not activated')
-        self.record['encryption_evidence']=load('wifi-auth-evidence').verify_ccmp_handshake(self.text(['journalctl','-b','-u','wpa_supplicant.service','-n','100','-o','json','--no-pager']),self.cutoff,rsn_only=True)
+        self.record['encryption_evidence']=load('wifi-auth-evidence').verify_ccmp_handshake(self.text(['journalctl','-b','-u','wpa_supplicant.service','-n','100','-o','json','--no-pager']),self.cutoff,rsn_only=True,key_mgmt=self.active_key_mgmt)
         require('dhcp_server_identifier' in self.text(['nmcli','-g','DHCP4.OPTION','device','show','wlan0']),'No fresh DHCP options')
         routes=json.loads(self.text(['ip','-j','-4','route','show']));require(any(v.get('dst')=='default' and v.get('dev')=='wlan0' for v in routes),'No WLAN IPv4 default')
         require(self.text(['firewall-cmd','--get-zone-of-interface=wlan0']).strip()=='drop','WLAN not in drop zone')
@@ -418,9 +433,7 @@ class Service:
         connected=any(l.strip()=='SSID: '+self.record['ssid'] for l in link.splitlines())
         station=self.text(['iw','dev','wlan0','station','dump'])
         if not connected or not re.search(r'authorized:\s+yes\b',station):
-            require(self.record['ssid']=='Chaldea','Fallback link lost; no restart loop')
-            self.disconnect('Chaldea');require(self.activate('Chaldea-2.4G','bg',25),'Runtime fallback failed')
-            self.validate('Chaldea-2.4G');self.record['runtime_fallback_used']=True
+            raise RuntimeError('Authorized 5 GHz link lost; 2.4 GHz fallback is disabled')
         # A disconnected interface can legitimately omit width. Check live
         # authorization before interpreting missing channel info as a width change.
         info=self.text(['iw','dev','wlan0','info'])
@@ -438,13 +451,8 @@ class Service:
         failed=False
         try:
             self.startup()
-            if self.cfg.get('diagnostic_2g_only',False):
-                require(self.cfg.get('probation_seconds',0)>0,'2G-only diagnosis must remain bounded')
-                require(self.activate('Chaldea-2.4G','bg',25),'Diagnostic 2G activation failed')
-                self.validate('Chaldea-2.4G')
-                self.record.update(ssid='Chaldea-2.4G',diagnostic_2g_only=True,attempt_order=['Chaldea-2.4G'],fallback_used=False)
-            else:
-                result=self.rules.attempt_order(self.activate,self.validate,self.disconnect);self.record.update(result)
+            require(not self.cfg.get('diagnostic_2g_only',False),'2.4 GHz diagnostics are disabled')
+            result=self.rules.attempt_order(self.activate,self.validate,self.disconnect);self.record.update(result)
             self.record['status']='connected_guarded';self.record['ready_monotonic']=time.monotonic();self.save()
             atomic(Path(self.record['history'])/'connected.json',self.record)
             notify('READY=1\nSTATUS=Guarded '+self.record['ssid'])

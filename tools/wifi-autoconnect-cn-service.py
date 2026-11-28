@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path('/opt/picasso-wifi-autoconnect-cn')
 SOURCE = Path('/opt/picasso-wifi-cn-raw/wifi-cn-raw-radio-service.py')
-SOURCE_SHA = '3acf9ff50bffe053acd6dfde0be32a3f8cbfe82edf23caa39f84e7bd86bbd6d0'
+SOURCE_SHA = '47d282a671317a021f38d3e5d6c27a4e93c7a931fc0500dcc224a8607a2cabab'
 
 
 def require(ok, message):
@@ -28,7 +28,7 @@ def fixed_assets():
     policy = json.loads(parts[0].private(ROOT / 'policy.json'))
     require(policy.get('user_request') == '把自动熄屏和自动连接wlan写入手机'
             and policy.get('country') == 'CN'
-            and policy.get('targets') == ['Chaldea', 'Chaldea-2.4G'],
+            and policy.get('targets') == ['Chaldea'],
             'Explicit CN boot autoconnect policy required')
     require(policy.get('service_sha256') == hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'Boot autoconnect policy does not match this controller')
@@ -51,6 +51,12 @@ def service_type(adapter, parts):
                 automatic_activation_attempts_allowed=True,
                 automatic_reconnection_enabled=False,
             )
+            if 'direct_bssid' in self.cfg:
+                self.record['ordinary_link_loss_closes_radio'] = True
+                require(self.record.get('association_observed_ssid') == self.record['ssid']
+                        and self.record.get('association_authorized_observed') is True,
+                        'Authorized direct WLAN link lost; no restart or fallback')
+                parts[2].require_direct_link(self.cfg, self.text(['iw', 'dev', 'wlan0', 'link']))
     return AutoCN
 
 

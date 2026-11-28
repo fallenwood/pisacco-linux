@@ -53,7 +53,13 @@ def main():
     ath = stage / 'drivers/net/wireless/ath'
     shutil.copytree(profile.source / 'drivers/net/wireless/ath', ath)
     env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(stage.parent))
-    patches = ('ath10k-picasso-ht20-only.patch', 'ath10k-picasso-mgmt-observer.patch')
+    patches = (
+        'ath10k-picasso-ht20-only.patch',
+        'ath10k-picasso-mgmt-observer.patch',
+        'ath10k-picasso-scan-tx-observer.patch',
+        'ath10k-picasso-channel149-scan-lock.patch',
+        'ath10k-picasso-direct-hidden-no-scan.patch',
+    )
     for name in patches:
         patch = ROOT / 'kernel/diagnostics' / name
         subprocess.run(['git', 'apply', '--check', str(patch)], cwd=stage, env=env, check=True)
@@ -69,7 +75,12 @@ def main():
     plain = subprocess.check_output(['modinfo', '-p', str(core)], text=True)
     custom = subprocess.check_output(['modinfo', '-p', str(artifacts['ath10k_core.ko'])], text=True)
     if 'picasso_ht20_only:' in plain or not all(
-            name + ':' in custom for name in ('picasso_ht20_only', 'picasso_mgmt_status')):
+            name + ':' in custom for name in (
+                'picasso_ht20_only', 'picasso_mgmt_status',
+                'picasso_probe_tx_status', 'picasso_scan_status',
+                'picasso_tx_completions',
+                'picasso_channel149_scan_lock',
+                'picasso_direct_hidden_no_scan', 'picasso_direct_bssid')):
         raise ValueError('Normal and conservative ath10k variants are not isolated')
     after = {str(p.relative_to(baseline)): digest(p) for p in baseline.rglob('*.ko')}
     if after != before:

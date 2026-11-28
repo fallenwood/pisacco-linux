@@ -34,7 +34,7 @@ STATE=Path('/var/lib/picasso-wifi')
 RUN=Path('/run/picasso-wifi')
 WORK=Path('/var/lib/picasso-wifi-nv/work-wifi2')
 CREDENTIALS=STATE/'credentials'
-NAMES=('Chaldea','Chaldea-2.4G')
+NAMES=('Chaldea',)
 FIRMWARE='qcom/sm7250/picasso/modem.mdt'
 STARTUP_LIMIT_MC = 65000
 RUNTIME_ABORT_MC = 65000
@@ -129,6 +129,32 @@ def probation_gate(cfg):
     proof=json.loads(p.read_text())
     require(proof.get('user_request')=='启用wifi自动连接' and proof.get('unit_result')=='success' and proof.get('native_status')=='passed_bounded_probation' and proof.get('cleanup_status')=='safe_cleanup_complete' and proof.get('probation_seconds')==45,'Native guarded45s probation/cleanup acceptance required')
     require(proof.get('service_sha256')==digest(__file__),'Probation was not this exact controller')
+    if 'direct_bssid' in cfg:
+        require(proof.get('direct_module_sha256')==digest(cfg['observer_module'])
+                and proof.get('direct_config_sha256')==digest(CONFIG),
+                'Direct WLAN probation did not cover this module and profile configuration')
+
+
+def direct_core_options(cfg):
+    """Opt-in BSS seed for the pinned 5 GHz AP; never fall back to a real scan."""
+    if 'direct_bssid' not in cfg:
+        return {}, {}
+    bssid=cfg['direct_bssid']
+    require(isinstance(bssid,str) and re.fullmatch(r'(?:[0-9a-f]{2}:){5}[0-9a-f]{2}',bssid)
+            and bssid!='00:00:00:00:00:00' and not int(bssid[:2],16)&1,
+            'Invalid private direct BSSID')
+    return ({'picasso_channel149_scan_lock':'1','picasso_direct_hidden_no_scan':'1',
+             'picasso_direct_bssid':bssid},
+            {'picasso_channel149_scan_lock':'Y','picasso_direct_hidden_no_scan':'Y',
+             'picasso_direct_bssid':bssid})
+
+
+def require_direct_link(cfg,link):
+    if 'direct_bssid' in cfg:
+        peer=re.search(r'^Connected to ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b',link,re.M|re.I)
+        freq=re.search(r'^\s*freq:\s*5745(?:\.0+)?\s*$',link,re.M)
+        require(peer and peer[1].lower()==cfg['direct_bssid'] and freq,
+                'Pinned direct channel-149 link missing or changed')
 
 
 def validate_memory(tree,mem):
@@ -306,11 +332,24 @@ class Service:
         require(work_hashes()==json.loads((STATE/'work-checkpoint.json').read_text()),'Private work checkpoint changed')
         require(not self.text(['iw','dev']).strip(),'Existing WLAN refused')
         require(not list(Path('/sys/class/remoteproc').glob('*')) or all(p.read_text().strip()=='offline' for p in Path('/sys/class/remoteproc').glob('*/state')),'Active DSP refused')
-        for name in NAMES:self.rules.private_file(CREDENTIALS/(name+'.passwd'),65,255)
+        for name in NAMES:
+            self.rules.private_file(CREDENTIALS/(name+'.passwd'),65,255)
+            sae=CREDENTIALS/(name+'.sae.passwd')
+            if os.path.lexists(sae):self.rules.private_file(sae,35,128)
         consent=json.loads(self.rules.private_file(CREDENTIALS/'consent.json').read_text())
-        require(consent['targets']==list(NAMES) and '1094400' in consent['scope'],'Missing explicit persistent/CPU-cap consent')
+        require(all(name in consent['targets'] for name in NAMES) and '1094400' in consent['scope'],'Missing explicit persistent/CPU-cap consent')
         for path,sha in self.cfg['file_sha256'].items():require(digest(path)==sha,'Installed asset hash changed')
         require(digest(self.cfg['installed_core_path'])==self.cfg['installed_core_sha256'],'Installed baseline core changed')
+        direct_options,direct_readback=direct_core_options(self.cfg)
+        if direct_options:
+            require(len(NAMES)==1,'Direct WLAN requires exactly one approved SSID')
+            profile=self.rules.profile_name(self.cfg,NAMES[0])
+            fields=('802-11-wireless.ssid,802-11-wireless.band,802-11-wireless.channel,'
+                    '802-11-wireless.hidden,802-11-wireless-security.key-mgmt,'
+                    '802-11-wireless-security.pmf,connection.autoconnect')
+            values=self.text(['nmcli','-g',fields,'connection','show',profile]).splitlines()
+            require(values==[NAMES[0],'a','149','yes','sae','3','no'],
+                    'Direct WLAN requires fixed channel-149, SAE, required PMF and manual activation')
         module=load('provision-wlan-mac');rec=json.loads(self.rules.private_file('/var/lib/picasso-wifi-nv/dms-wlan-mac-query-20261027.json').read_text())
         self.mac=module.address_from_record(rec,self.cfg['factory_mac_sha256']).hex(':')
         self.health_thread=threading.Thread(target=self.guard,daemon=True);self.health_thread.start()
@@ -366,9 +405,17 @@ class Service:
         self.proc=procs[0];require((self.proc/'state').read_text().strip()=='offline','MPSS auto-started unexpectedly')
         (self.proc/'recovery').write_text('disabled');require((self.proc/'recovery').read_text().strip()=='disabled','Automatic recovery not disabled')
         self.record['proc']=str(self.proc);self.record['core_armed']=True;self.save()
-        self.text(['insmod',self.cfg['observer_module'],'picasso_mgmt_status=0','picasso_ht20_only=1','debug_mask=0x200000'])
-        for name,value in (('picasso_ht20_only','Y'),('picasso_mgmt_status','N')):
-            p=Path('/sys/module/ath10k_core/parameters')/name;require(p.read_text().strip()==value and not p.stat().st_mode&0o222,'Read-only core option failed')
+        self.text(['insmod',self.cfg['observer_module'],'picasso_mgmt_status=0','picasso_ht20_only=1','debug_mask=0x200000',
+                   *[name+'='+value for name,value in direct_options.items()]])
+        for name,value in {'picasso_ht20_only':'Y','picasso_mgmt_status':'N',**direct_readback}.items():
+            p=Path('/sys/module/ath10k_core/parameters')/name
+            access=p.stat()
+            require(p.read_text().strip()==value and not access.st_mode&0o222,'Read-only core option failed')
+            if name=='picasso_direct_bssid':
+                require(access.st_uid==0 and stat.S_IMODE(access.st_mode)==0o400,'Direct BSSID is not root-readable only')
+        if direct_options:
+            self.record['direct_hidden_no_scan']=True
+            self.save()
         self.text(['systemctl','restart','wpa_supplicant.service'])
         rf='picasso-rmtfs-auto-'+self.record['session']+'.service';tf='picasso-tftp-auto-'+self.record['session']+'.service'
         self.record['children']=[rf,tf];self.save()
@@ -399,7 +446,7 @@ class Service:
         self.record['mac_provisioned_this_dsp_boot']=True;self.record['radio_armed']=True;self.save()
         self.text(['insmod',self.cfg['snoc_module'],'picasso_fixed_msa=1'])
         for _ in range(30):
-            if Path('/sys/class/net/wlan0').exists():break
+            if Path('/sys/class/net/wlan0/phy80211/macaddress').exists():break
             self.pause(0.2)
         self.identity();self.pause(2)
         require(self.text(['iw','reg','get']).startswith('global\ncountry US:'),'Driver regulatory hint did not settle')
@@ -413,17 +460,33 @@ class Service:
 
     def activate(self,ssid,band,seconds):
         require(ssid in NAMES,'Unauthorized SSID')
+        if 'direct_bssid' in self.cfg:
+            require(band=='a' and not self.record['attempts'],'Only one direct 5 GHz attempt is allowed')
         self.identity();self.audit(reapply=True)
         if band=='bg':
             phy=(Path('/sys/class/net/wlan0/phy80211')).resolve().name
             frequencies=load('wifi-bss').active_2g_frequencies(self.text(['iw','phy',phy,'info']))
             self.run(['iw','dev','wlan0','scan','freq',*map(str,frequencies),'ssid',ssid],timeout=5,check=False)
         profile=self.rules.profile_name(self.cfg,ssid)
-        for key,value in [('802-11-wireless.ssid',ssid),('802-11-wireless.band',band),('802-11-wireless.hidden','yes'),('802-11-wireless.powersave','disable'),('802-11-wireless.cloned-mac-address','permanent'),('802-11-wireless-security.key-mgmt','wpa-psk'),('802-11-wireless-security.proto','rsn'),('802-11-wireless-security.pairwise','ccmp'),('802-11-wireless-security.group','ccmp'),('802-11-wireless-security.psk-flags','2'),('connection.autoconnect','no'),('connection.zone','drop'),('ipv4.method','auto'),('ipv6.method',self.network['ipv6_method']),('ipv6.may-fail','yes')]:
+        key_mgmt=self.text(['nmcli','-g','802-11-wireless-security.key-mgmt','connection','show',profile]).strip()
+        security=self.rules.security_policy(key_mgmt)
+        if 'direct_bssid' in self.cfg:
+            require(key_mgmt=='sae','Direct WLAN requires SAE')
+        if key_mgmt=='sae':
+            pmf=self.text(['nmcli','-g','802-11-wireless-security.pmf','connection','show',profile]).strip()
+            require(pmf in ('required','3'),'WPA3 SAE requires PMF required')
+        for key,value in [('802-11-wireless.ssid',ssid),('802-11-wireless.band',band),('802-11-wireless.channel',str(self.rules.channel_policy(ssid,band))),('802-11-wireless.hidden','yes'),('802-11-wireless.powersave','disable'),('802-11-wireless.cloned-mac-address','permanent'),('802-11-wireless-security.key-mgmt',key_mgmt),('802-11-wireless-security.proto','rsn'),('802-11-wireless-security.pairwise','ccmp'),('802-11-wireless-security.group','ccmp'),('802-11-wireless-security.psk-flags','2'),('connection.autoconnect','no'),('connection.zone','drop'),('ipv4.method','auto'),('ipv6.method',self.network['ipv6_method']),('ipv6.may-fail','yes')]:
             require(self.text(['nmcli','-g',key,'connection','show',profile]).strip()==value,'Unsafe profile property '+key)
+        self.active_key_mgmt=key_mgmt
+        credential=CREDENTIALS/self.rules.credential_name(ssid,key_mgmt)
+        passwd_args=['passwd-file',str(CREDENTIALS/(ssid+'.passwd'))]
+        if key_mgmt=='sae':
+            self.rules.private_file(credential,35,128);passwd_args[1]=str(credential)
+            sae_consent=json.loads(self.rules.private_file(CREDENTIALS/'sae-consent.json').read_text())
+            require(sae_consent.get('targets')==list(NAMES) and sae_consent.get('no_2_4ghz') is True and sae_consent.get('key_mgmt')=='sae','Missing explicit 5GHz WPA3 SAE consent')
         self.cutoff=float(Path('/proc/uptime').read_text().split()[0]);start=time.monotonic()
-        code,_=self.run(['nmcli','--wait',str(seconds),'connection','up','id',profile,'ifname','wlan0','passwd-file',str(CREDENTIALS/(ssid+'.passwd'))],timeout=seconds+4,check=False)
-        self.record['attempts'].append({'ssid':ssid,'nmcli_returncode':code,'elapsed_seconds':round(time.monotonic()-start,3),'budget_seconds':seconds});self.save()
+        code,_=self.run(['nmcli','--wait',str(seconds),'connection','up','id',profile,'ifname','wlan0',*passwd_args],timeout=seconds+4,check=False)
+        self.record['attempts'].append({'ssid':ssid,'key_mgmt':key_mgmt,'protocol':security['protocol'],'nmcli_returncode':code,'elapsed_seconds':round(time.monotonic()-start,3),'budget_seconds':seconds});self.save()
         return code==0
 
     def disconnect(self,ssid):self.run(['nmcli','--wait','3','connection','down',self.rules.profile_name(self.cfg,ssid)],timeout=5,check=False)
@@ -435,9 +498,13 @@ class Service:
             except ValueError:self.pause(0.2)
         else:raise RuntimeError('Actual SG intersection rejected')
         require(re.search(r'authorized:\s+yes\b',self.text(['iw','dev','wlan0','station','dump'])),'Station not authorized')
-        require(any(l.strip()=='SSID: '+ssid for l in self.text(['iw','dev','wlan0','link']).splitlines()),'Unexpected associated SSID')
+        link=self.text(['iw','dev','wlan0','link'])
+        require(any(l.strip()=='SSID: '+ssid for l in link.splitlines()),'Unexpected associated SSID')
+        require_direct_link(self.cfg,link)
+        if 'direct_bssid' in self.cfg:
+            self.record['association_frequency_mhz']=5745
         require(self.text(['nmcli','-g','GENERAL.STATE','device','show','wlan0']).strip().startswith('100 '),'NM not activated')
-        self.record['encryption_evidence']=load('wifi-auth-evidence').verify_ccmp_handshake(self.text(['journalctl','-b','-u','wpa_supplicant.service','-n','100','-o','json','--no-pager']),self.cutoff,rsn_only=True)
+        self.record['encryption_evidence']=load('wifi-auth-evidence').verify_ccmp_handshake(self.text(['journalctl','-b','-u','wpa_supplicant.service','-n','100','-o','json','--no-pager']),self.cutoff,rsn_only=True,key_mgmt=self.active_key_mgmt)
         require('dhcp_server_identifier' in self.text(['nmcli','-g','DHCP4.OPTION','device','show','wlan0']),'No fresh DHCP options')
         routes=json.loads(self.text(['ip','-j','-4','route','show']));require(any(v.get('dst')=='default' and v.get('dev')=='wlan0' for v in routes),'No WLAN IPv4 default')
         require(self.text(['firewall-cmd','--get-zone-of-interface=wlan0']).strip()=='drop','WLAN not in drop zone')
@@ -467,12 +534,11 @@ class Service:
         for unit in self.record['children']:require(self.text(['systemctl','is-active',unit]).strip()=='active','Dependency stopped')
         require(self.text(['firewall-cmd','--get-zone-of-interface=wlan0']).strip()=='drop','Drop zone changed')
         link=self.text(['iw','dev','wlan0','link'])
+        require_direct_link(self.cfg,link)
         connected=any(l.strip()=='SSID: '+self.record['ssid'] for l in link.splitlines())
         station=self.text(['iw','dev','wlan0','station','dump'])
         if not connected or not re.search(r'authorized:\s+yes\b',station):
-            require(self.record['ssid']=='Chaldea','Fallback link lost; no restart loop')
-            self.disconnect('Chaldea');require(self.activate('Chaldea-2.4G','bg',25),'Runtime fallback failed')
-            self.validate('Chaldea-2.4G');self.record['runtime_fallback_used']=True
+            raise RuntimeError('Authorized 5 GHz link lost; 2.4 GHz fallback is disabled')
         # A disconnected interface can legitimately omit width. Check live
         # authorization before interpreting missing channel info as a width change.
         info=self.text(['iw','dev','wlan0','info'])
@@ -490,13 +556,8 @@ class Service:
         failed=False
         try:
             self.startup()
-            if self.cfg.get('diagnostic_2g_only',False):
-                require(self.cfg.get('probation_seconds',0)>0,'2G-only diagnosis must remain bounded')
-                require(self.activate('Chaldea-2.4G','bg',25),'Diagnostic 2G activation failed')
-                self.validate('Chaldea-2.4G')
-                self.record.update(ssid='Chaldea-2.4G',diagnostic_2g_only=True,attempt_order=['Chaldea-2.4G'],fallback_used=False)
-            else:
-                result=self.rules.attempt_order(self.activate,self.validate,self.disconnect);self.record.update(result)
+            require(not self.cfg.get('diagnostic_2g_only',False),'2.4 GHz diagnostics are disabled')
+            result=self.rules.attempt_order(self.activate,self.validate,self.disconnect);self.record.update(result)
             self.record['status']='connected_guarded';self.record['ready_monotonic']=time.monotonic();self.save()
             atomic(Path(self.record['history'])/'connected.json',self.record)
             notify('READY=1\nSTATUS=Guarded '+self.record['ssid'])
